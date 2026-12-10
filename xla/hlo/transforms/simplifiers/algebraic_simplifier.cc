@@ -7563,6 +7563,7 @@ absl::StatusOr<bool> AlgebraicSimplifierVisitor::TrySimplifyScalarSlice(
         slice, concat->mutable_operand(operand_num));
     if (replaced) {
       VLOG(10) << "Folding scalar slice of concat into concat operand";
+      LogAppliedRule("slice/rule07", {});
     } else {
       VLOG(10) << "Folding scalar slice of concat into slice of concat operand";
       RETURN_IF_ERROR(ReplaceWithNewInstruction(
@@ -7571,6 +7572,7 @@ absl::StatusOr<bool> AlgebraicSimplifierVisitor::TrySimplifyScalarSlice(
                      {slice->slice_starts(0) - operand_start},
                      {slice->slice_starts(0) - operand_start + 1},
                      slice->slice_strides())));
+      LogAppliedRule("slice/scalar_slice_of_concat_fallback");
     }
     return true;
   }
@@ -7718,8 +7720,10 @@ absl::StatusOr<bool> AlgebraicSimplifierVisitor::RemoveRedundantStride(
 }
 
 absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
+  const int64_t r = Rank(slice);
   // Delete no-op slices, i.e. where shape = operand shape.
   if (ReplaceInstructionIfCompatible(slice, slice->mutable_operand(0))) {
+    LogAppliedRule("slice/rule01", {r});
     return absl::OkStatus();
   }
 
@@ -7765,10 +7769,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
       HloInstruction* broadcast =
           MakeBroadcastHlo(pad->mutable_operand(1), {}, slice->shape());
       *(broadcast->mutable_shape()) = slice->shape();
-      return ReplaceInstruction(slice, broadcast);
+      RETURN_IF_ERROR(ReplaceInstruction(slice, broadcast));
+      LogAppliedRule("slice/rule02", {r});
+      return absl::OkStatus();
     }
     if (slice_undoes_pad &&
         ReplaceInstructionIfCompatible(slice, pad_operand)) {
+      LogAppliedRule("slice/rule03", {r});
       return absl::OkStatus();
     }
     if (slice_inside_pad) {
@@ -7776,7 +7783,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
                        MakeSliceHlo(pad_operand, new_starts, new_limits,
                                     slice->slice_strides()));
       *(new_slice->mutable_shape()) = slice->shape();
-      return ReplaceInstruction(slice, new_slice);
+      RETURN_IF_ERROR(ReplaceInstruction(slice, new_slice));
+      LogAppliedRule("slice/rule04", {r});
+      return absl::OkStatus();
     }
   }
 
@@ -7790,10 +7799,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
       new_slice_starts[i] += operand_slice->slice_starts(i);
       new_slice_limits[i] += operand_slice->slice_starts(i);
     }
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         slice, HloInstruction::CreateSlice(
                    slice->shape(), operand_slice->mutable_operand(0),
-                   new_slice_starts, new_slice_limits, slice->slice_strides()));
+                   new_slice_starts, new_slice_limits, slice->slice_strides())));
+    LogAppliedRule("slice/rule05", {r});
+    return absl::OkStatus();
   }
 
   auto only_broadcast_dims_sliced = [&] {
@@ -7810,11 +7821,14 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
     return true;
   };
   if (only_broadcast_dims_sliced()) {
-    return ReplaceWithNewInstruction(
+    const int64_t r1 = Rank(slice->operand(0)->operand(0));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         slice,
         HloInstruction::CreateBroadcast(
             slice->shape(), slice->mutable_operand(0)->mutable_operand(0),
-            slice->mutable_operand(0)->dimensions()));
+            slice->mutable_operand(0)->dimensions())));
+    LogAppliedRule("slice/rule06", {r1, r - r1});
+    return absl::OkStatus();
   }
 
   ASSIGN_OR_RETURN(bool replaced, TrySimplifyScalarSlice(slice));
@@ -7857,7 +7871,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
             slice->shape(), new_slice, broadcast->dimensions()));
     VLOG(3) << "New slice: " << slice->ToString();
     VLOG(3) << "New broadcast: " << new_broadcast->ToString();
-    return ReplaceInstruction(slice, new_broadcast);
+    const int64_t r1 = Rank(broadcast_operand);
+    RETURN_IF_ERROR(ReplaceInstruction(slice, new_broadcast));
+    LogAppliedRule("slice/rule08", {r1, r - r1});
+    return absl::OkStatus();
   }
 
   // Try to reorder slice of dot to the operand it comes from
@@ -7942,7 +7959,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
             ShapeUtil::TrueNumDimensions(new_lhs->shape()),
             ShapeUtil::TrueNumDimensions(new_rhs->shape()), dnums)) {
       VLOG(10) << "Reordering slice into dot operands";
-      return ReplaceInstruction(slice, new_dot);
+      RETURN_IF_ERROR(ReplaceInstruction(slice, new_dot));
+      LogAppliedRule("slice/slice_of_dot");
+      return absl::OkStatus();
     }
   }
 
@@ -7976,7 +7995,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
     if (start_operand && limit_operand &&
         *start_operand + 1 == *limit_operand &&
         SameShape(concat->operand(*start_operand), slice)) {
-      return ReplaceInstruction(slice, concat->mutable_operand(*start_operand));
+      RETURN_IF_ERROR(
+          ReplaceInstruction(slice, concat->mutable_operand(*start_operand)));
+      LogAppliedRule("slice/rule09", {r});
+      return absl::OkStatus();
     }
     if (start_operand && limit_operand &&
         *limit_operand - *start_operand < concat->operand_count()) {
@@ -8000,9 +8022,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
         concat->SetupDerivedInstruction(new_concat);
         operand = new_concat;
       }
-      return ReplaceWithNewInstruction(
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           slice, HloInstruction::CreateSlice(slice->shape(), operand, starts,
-                                             limits, strides));
+                                             limits, strides)));
+      LogAppliedRule("slice/rule09", {r});
+      return absl::OkStatus();
     }
   }
 
@@ -8083,8 +8107,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
               /*init_value=*/reduce_window->mutable_operand(1),
               /*dimensions_to_reduce=*/effective_reduce_dims,
               /*reduce_computation=*/reduce_window->to_apply()));
-      return ReplaceWithNewInstruction(
-          slice, HloInstruction::CreateReshape(slice->shape(), reduce));
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
+          slice, HloInstruction::CreateReshape(slice->shape(), reduce)));
+      LogAppliedRule("slice/slice_of_reduce_window");
+      return absl::OkStatus();
     }
   }
 
@@ -8094,6 +8120,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
     ASSIGN_OR_RETURN(replaced, TryToReorderSliceAndReshape(slice));
   }
   if (replaced) {
+    LogAppliedRule("slice/reorder_slice_and_reshape");
     return absl::OkStatus();
   }
 
@@ -8102,12 +8129,14 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
     ASSIGN_OR_RETURN(reversed, TryToReorderSliceAndReverse(slice));
   }
   if (reversed) {
+    LogAppliedRule("slice/reorder_slice_and_reverse");
     return absl::OkStatus();
   }
 
   ASSIGN_OR_RETURN(bool removed_redundant_stride, RemoveRedundantStride(slice));
   if (removed_redundant_stride) {
     VLOG(10) << "Removed redundant stride for slice op.";
+    LogAppliedRule("slice/rule12", {r});
   }
 
   return absl::OkStatus();
