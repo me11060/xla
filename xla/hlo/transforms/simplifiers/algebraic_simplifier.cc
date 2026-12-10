@@ -8469,6 +8469,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleDynamicUpdateSlice(
   if (dynamic_update_slice->parent()->IsAsyncComputation()) {
     return absl::OkStatus();
   }
+  const int64_t r = Rank(dynamic_update_slice);
   // Rewriting DynamicUpdateSlice when it matches
   // dynamic_update_slice(broadcast(constant),data,constant_index0,...)
   // to a Pad(x, constant)
@@ -8566,14 +8567,18 @@ absl::Status AlgebraicSimplifierVisitor::HandleDynamicUpdateSlice(
       VLOG(2) << " with pad:" << pad->ToString();
       VLOG(2) << " Computation before rewrite is: "
               << dynamic_update_slice->parent()->ToString();
-      return ReplaceInstruction(dynamic_update_slice, pad);
+      RETURN_IF_ERROR(ReplaceInstruction(dynamic_update_slice, pad));
+      LogAppliedRule("dynamic_update_slice/rule01", {r});
+      return absl::OkStatus();
     }
   }
 
   // DynamicUpdateSlice where operand and dus_update have the same size is
   // equal to dus_update.
   if (SameShape(dynamic_update_slice, dus_update)) {
-    return ReplaceInstruction(dynamic_update_slice, dus_update);
+    RETURN_IF_ERROR(ReplaceInstruction(dynamic_update_slice, dus_update));
+    LogAppliedRule("dynamic_update_slice/rule02", {r});
+    return absl::OkStatus();
   }
 
   // DynamicUpdateSlice clamps the offset. If the slice size has the same size
@@ -8594,18 +8599,22 @@ absl::Status AlgebraicSimplifierVisitor::HandleDynamicUpdateSlice(
     for (int64_t dim : same_size_dims_to_simplify) {
       new_operands[dim + 2] = zero;
     }
-    return ReplaceInstruction(
+    RETURN_IF_ERROR(ReplaceInstruction(
         dynamic_update_slice,
         dynamic_update_slice->AddInstruction(
             dynamic_update_slice->CloneWithNewOperands(
-                dynamic_update_slice->shape(), new_operands)));
+                dynamic_update_slice->shape(), new_operands))));
+    LogAppliedRule("dynamic_update_slice/rule03", {r});
+    return absl::OkStatus();
   }
 
   // If any dimension of dus_update is 0, elide the DynamicUpdateSlice.  This
   // optimization becomes invalid should we later prefer to warn about out of
   // bound indices.
   if (ShapeUtil::IsZeroElementArray(dus_update->shape())) {
-    return ReplaceInstruction(dynamic_update_slice, updated);
+    RETURN_IF_ERROR(ReplaceInstruction(dynamic_update_slice, updated));
+    LogAppliedRule("dynamic_update_slice/rule04", {r});
+    return absl::OkStatus();
   }
 
   // dus(a,dus(ds(a,id),c,inner_id)),id) is equivalent to dus(a,c,inner_id + id)
@@ -8640,6 +8649,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleDynamicUpdateSlice(
           dynamic_update_slice->ReplaceOperandWith(i, combined_index));
     }
     MarkAsChanged();
+    LogAppliedRule("dynamic_update_slice/rule05", {r});
     return absl::OkStatus();
   }
   return absl::OkStatus();
