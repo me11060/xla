@@ -5496,6 +5496,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleLog(HloInstruction* log) {
   HloInstruction *a, *b;
   if (Match(log, m::Log(m::Exp(m::Op(&a)))) &&
       ReplaceInstructionIfCompatible(log, a)) {
+    LogAppliedRule("log/log_of_exp");
     return absl::OkStatus();
   }
 
@@ -5514,26 +5515,32 @@ absl::Status AlgebraicSimplifierVisitor::HandleLog(HloInstruction* log) {
     ASSIGN_OR_RETURN(auto b_is_zero, MakeCompareHlo(Comparison::Direction::kEq,
                                                     b, MakeScalarLike(b, 0.0)));
     simplifier_->UpdateLayout(b_is_zero->mutable_shape());
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         log, HloInstruction::CreateTernary(log->shape(), HloOpcode::kSelect,
                                            b_is_zero, MakeScalarLike(log, 0.0),
-                                           non_zero_b));
+                                           non_zero_b)));
+    LogAppliedRule("log/log_of_power");
+    return absl::OkStatus();
   }
 
   if (Match(log, m::Log(m::Sqrt(m::Op(&a))))) {
     auto new_log = log->AddInstruction(
         HloInstruction::CreateUnary(log->shape(), HloOpcode::kLog, a));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         log, HloInstruction::CreateBinary(log->shape(), HloOpcode::kMultiply,
-                                          new_log, MakeScalarLike(log, 0.5)));
+                                          new_log, MakeScalarLike(log, 0.5))));
+    LogAppliedRule("log/log_of_sqrt");
+    return absl::OkStatus();
   }
 
   if (Match(log, m::Log(m::Rsqrt(m::Op(&a))))) {
     auto new_log = log->AddInstruction(
         HloInstruction::CreateUnary(log->shape(), HloOpcode::kLog, a));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         log, HloInstruction::CreateBinary(log->shape(), HloOpcode::kMultiply,
-                                          new_log, MakeScalarLike(log, -0.5)));
+                                          new_log, MakeScalarLike(log, -0.5))));
+    LogAppliedRule("log/log_of_rsqrt");
+    return absl::OkStatus();
   }
 
   return absl::OkStatus();
