@@ -6752,10 +6752,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleRemainder(
     HloInstruction* remainder) {
   HloInstruction *a, *b;
   CHECK(Match(remainder, m::Remainder(m::Op(&a), m::Op(&b))));
+  const int64_t r = Rank(remainder);
 
   // (A % B) % B == A % B.
   if (Match(a, m::Remainder(m::Op(), m::Op().Is(b)))) {
-    return ReplaceInstruction(remainder, a);
+    RETURN_IF_ERROR(ReplaceInstruction(remainder, a));
+    LogAppliedRule("remainder/rule01", {r});
+    return absl::OkStatus();
   }
 
   // A % B => A & (B - 1) if B is a power of 2.
@@ -6770,7 +6773,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleRemainder(
                 return nullptr;
               },
               remainder->shape().element_type())) {
-    return ReplaceWithNewInstruction(remainder, std::move(shift));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(remainder, std::move(shift)));
+    LogAppliedRule("remainder/rule02", {r});
+    return absl::OkStatus();
   }
 
   // If M < N, then {0, ..., M} % N ==> {0, ..., M}.
@@ -6791,7 +6796,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleRemainder(
     std::optional<int64_t> divisor_val = divisor->literal().GetIntegralAsS64(
         std::vector<int64_t>(0, divisor->shape().dimensions().size()));
     if (divisor_val && *divisor_val >= iota_upper_bound) {
-      return ReplaceInstruction(remainder, iota);
+      RETURN_IF_ERROR(ReplaceInstruction(remainder, iota));
+      LogAppliedRule("remainder/rule03", {r});
+      return absl::OkStatus();
     }
   }
 
@@ -6824,10 +6831,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleRemainder(
           OverflowSafeAdd(*divisor_val, iota_upper_bound);
       if (max_val.has_value() && primitive_util::FitsInIntegralType(
                                      *max_val, iota->shape().element_type())) {
-        return ReplaceWithNewInstruction(
+        RETURN_IF_ERROR(ReplaceWithNewInstruction(
             remainder,
             HloInstruction::CreateBinary(remainder->shape(),
-                                         HloOpcode::kRemainder, iota, bcast));
+                                         HloOpcode::kRemainder, iota, bcast)));
+        LogAppliedRule("remainder/rule04", {r});
+        return absl::OkStatus();
       }
     }
   }
