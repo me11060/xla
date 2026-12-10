@@ -1810,14 +1810,17 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcastConvert(
 
   // In a chain of BitcastConverts, only keep the last one.
   if (HloOpcode::kBitcastConvert == operand->opcode()) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         bitcast, HloInstruction::CreateBitcastConvert(
-                     bitcast->shape(), operand->mutable_operand(0)));
+                     bitcast->shape(), operand->mutable_operand(0))));
+    LogAppliedRule("bitcast_convert/nested");
+    return absl::OkStatus();
   }
 
   ASSIGN_OR_RETURN(bool replaced,
                    TrySimplifyTautologicalBitcastConvert(bitcast));
   if (replaced) {
+    LogAppliedRule("bitcast_convert/tautological_concat");
     return absl::OkStatus();
   }
   if (options_.is_layout_sensitive() &&
@@ -1829,6 +1832,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcastConvert(
     if (ShapeUtil::EqualIgnoringElementType(bitcast->shape(),
                                             operand->shape())) {
       ReplaceWithBitcast(bitcast);
+      LogAppliedRule("bitcast_convert/to_bitcast");
       return absl::OkStatus();
     }
 
@@ -1852,12 +1856,15 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcastConvert(
 
     if (last_dim_is_contiguous(shape_with_extra_dimension)) {
       ReplaceWithBitcast(bitcast);
+      LogAppliedRule("bitcast_convert/to_bitcast");
       return absl::OkStatus();
     }
   }
 
   // Eliminate bitcast converts between same shape.
-  ReplaceInstructionIfCompatible(bitcast, bitcast->mutable_operand(0));
+  if (ReplaceInstructionIfCompatible(bitcast, bitcast->mutable_operand(0))) {
+    LogAppliedRule("bitcast_convert/noop");
+  }
   return absl::OkStatus();
 }
 
