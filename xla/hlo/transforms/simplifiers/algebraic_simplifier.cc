@@ -2549,9 +2549,11 @@ std::unique_ptr<HloInstruction> TryDivideToShift(
 absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
   HloInstruction *a, *b, *c, *d;
   CHECK(Match(divide, m::Divide(m::Op(&a), m::Op(&b))));
+  const int64_t r = Rank(divide);
   // A/1 => A
   VLOG(10) << "trying transform [A/1 => A]: " << divide->ToString();
   if (IsAll(b, 1) && ReplaceInstructionIfCompatible(divide, a)) {
+    LogAppliedRule("divide/rule01", {r});
     return absl::OkStatus();
   }
 
@@ -2567,7 +2569,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
                 return nullptr;
               },
               divide->shape().element_type())) {
-    return ReplaceWithNewInstruction(divide, std::move(shift));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(divide, std::move(shift)));
+    LogAppliedRule("divide/divide_to_shift");
+    return absl::OkStatus();
   }
 
   Shape* shape;
@@ -2577,8 +2581,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
     VLOG(10) << "transform [exp(A)/exp(B) => exp(A-B)]: " << divide->ToString();
     HloInstruction* subtract = divide->AddInstruction(
         HloInstruction::CreateBinary(*shape, HloOpcode::kSubtract, a, b));
-    return ReplaceWithNewInstruction(
-        divide, HloInstruction::CreateUnary(*shape, HloOpcode::kExp, subtract));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
+        divide, HloInstruction::CreateUnary(*shape, HloOpcode::kExp, subtract)));
+    LogAppliedRule("divide/exp_div_exp");
+    return absl::OkStatus();
   }
 
   // A/exp(B) => A*exp(-B)
@@ -2588,9 +2594,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
         HloInstruction::CreateUnary(divide->shape(), HloOpcode::kNegate, b));
     HloInstruction* new_exp = divide->mutable_operand(1)->AddInstruction(
         HloInstruction::CreateUnary(divide->shape(), HloOpcode::kExp, negate));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         divide, HloInstruction::CreateBinary(divide->shape(),
-                                             HloOpcode::kMultiply, a, new_exp));
+                                             HloOpcode::kMultiply, a, new_exp)));
+    LogAppliedRule("divide/div_exp");
+    return absl::OkStatus();
   }
 
   // A/pow(B,C) => A*pow(B,-C)
@@ -2606,27 +2614,33 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
     HloInstruction* new_power =
         divide->mutable_operand(1)->AddInstruction(HloInstruction::CreateBinary(
             new_power_shape, HloOpcode::kPower, b, negate));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         divide, HloInstruction::CreateBinary(
-                    divide->shape(), HloOpcode::kMultiply, a, new_power));
+                    divide->shape(), HloOpcode::kMultiply, a, new_power)));
+    LogAppliedRule("divide/rule02", {r});
+    return absl::OkStatus();
   }
 
   // A/sqrt(B) => A*rsqrt(B).
   if (Match(divide, m::Divide(m::Op(&a), m::Sqrt(m::Op(&b)).WithOneUse()))) {
     auto* rsqrt = divide->mutable_operand(1)->AddInstruction(
         HloInstruction::CreateUnary(divide->shape(), HloOpcode::kRsqrt, b));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         divide, HloInstruction::CreateBinary(rsqrt->shape(),
-                                             HloOpcode::kMultiply, a, rsqrt));
+                                             HloOpcode::kMultiply, a, rsqrt)));
+    LogAppliedRule("divide/rule03", {r});
+    return absl::OkStatus();
   }
 
   // A/rsqrt(B) => A*sqrt(B).
   if (Match(divide, m::Divide(m::Op(&a), m::Rsqrt(m::Op(&b)).WithOneUse()))) {
     auto* sqrt = divide->mutable_operand(1)->AddInstruction(
         HloInstruction::CreateUnary(divide->shape(), HloOpcode::kSqrt, b));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         divide, HloInstruction::CreateBinary(sqrt->shape(),
-                                             HloOpcode::kMultiply, a, sqrt));
+                                             HloOpcode::kMultiply, a, sqrt)));
+    LogAppliedRule("divide/rule04", {r});
+    return absl::OkStatus();
   }
 
   // Simplifying integral division would produce unexpected results.
@@ -2660,7 +2674,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
             }
             ASSIGN_OR_RETURN(auto new_divide,
                              MakeBinaryHlo(HloOpcode::kMultiply, a, inverse));
-            return ReplaceInstruction(divide, new_divide);
+            RETURN_IF_ERROR(ReplaceInstruction(divide, new_divide));
+            LogAppliedRule("divide/rule05", {r});
+            return absl::OkStatus();
           }
           return absl::OkStatus();
         },
@@ -2679,14 +2695,18 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
        options_.enable_fast_math()) &&
       Match(divide,
             m::Divide(m::Op(&a), m::Broadcast(m::Op(&b).WithOneUse())))) {
+    const int64_t r1 = Rank(b);
+    const int64_t r2 = r - r1;
     HloInstruction* bcast = divide->mutable_operand(1);
     auto* recip = bcast->AddInstruction(HloInstruction::CreateBinary(
         b->shape(), HloOpcode::kDivide, MakeScalarLike(b, 1), b));
     auto* recip_bcast = bcast->AddInstruction(HloInstruction::CreateBroadcast(
         divide->shape(), recip, bcast->dimensions()));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         divide, HloInstruction::CreateBinary(
-                    divide->shape(), HloOpcode::kMultiply, a, recip_bcast));
+                    divide->shape(), HloOpcode::kMultiply, a, recip_bcast)));
+    LogAppliedRule("divide/rule06", {r1, r2});
+    return absl::OkStatus();
   }
 
   // (A / B) / (C / D)  =>  (A / B)*(D / C) => (A * D) / (B * C)
@@ -2697,7 +2717,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
     ASSIGN_OR_RETURN(auto new_divide,
                      MakeBinaryHlo(HloOpcode::kDivide, a_times_d, b_times_c));
 
-    return ReplaceInstruction(divide, new_divide);
+    RETURN_IF_ERROR(ReplaceInstruction(divide, new_divide));
+    LogAppliedRule("divide/rule07", {r});
+    return absl::OkStatus();
   }
 
   // (A / B) / C => A / (B * C)
@@ -2705,7 +2727,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
     ASSIGN_OR_RETURN(auto b_times_c, MakeBinaryHlo(HloOpcode::kMultiply, b, c));
     ASSIGN_OR_RETURN(auto new_divide,
                      MakeBinaryHlo(HloOpcode::kDivide, a, b_times_c));
-    return ReplaceInstruction(divide, new_divide);
+    RETURN_IF_ERROR(ReplaceInstruction(divide, new_divide));
+    LogAppliedRule("divide/rule08", {r});
+    return absl::OkStatus();
   }
 
   // A / (B / C) => (A*C) / B
@@ -2713,7 +2737,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
     ASSIGN_OR_RETURN(auto a_times_c, MakeBinaryHlo(HloOpcode::kMultiply, a, c));
     ASSIGN_OR_RETURN(auto new_divide,
                      MakeBinaryHlo(HloOpcode::kDivide, a_times_c, b));
-    return ReplaceInstruction(divide, new_divide);
+    RETURN_IF_ERROR(ReplaceInstruction(divide, new_divide));
+    LogAppliedRule("divide/rule09", {r});
+    return absl::OkStatus();
   }
 
   // If X is a convert from pred, then
@@ -2729,7 +2755,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
         HloInstruction::CreateBroadcast(divide->shape(), recip, {}));
     ASSIGN_OR_RETURN(auto mul,
                      MakeBinaryHlo(HloOpcode::kMultiply, recip_bcast, a));
-    return ReplaceInstruction(divide, mul);
+    RETURN_IF_ERROR(ReplaceInstruction(divide, mul));
+    LogAppliedRule("divide/rule10", {r});
+    return absl::OkStatus();
   }
 
   return absl::OkStatus();
