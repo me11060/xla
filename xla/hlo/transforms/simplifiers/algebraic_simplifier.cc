@@ -2026,10 +2026,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleCopy(HloInstruction* copy) {
 
 absl::Status AlgebraicSimplifierVisitor::HandleConcatenate(
     HloInstruction* concatenate) {
+  const int64_t r = Rank(concatenate);
   absl::Span<HloInstruction* const> operands(concatenate->operands());
   if (operands.size() == 1) {
     // Unary concatenates are useless.
-    ReplaceInstructionIfCompatible(concatenate, operands[0]);
+    if (ReplaceInstructionIfCompatible(concatenate, operands[0])) {
+      LogAppliedRule("concatenate/unary");
+    }
     return absl::OkStatus();
   }
   // Filter out and remove empty operands.
@@ -2052,7 +2055,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleConcatenate(
     }
     VLOG(10) << "trying to replace " << concatenate->ToString() << " with "
              << replacement->ToString();
-    ReplaceInstructionIfCompatible(concatenate, replacement);
+    if (ReplaceInstructionIfCompatible(concatenate, replacement)) {
+      LogAppliedRule("concatenate/rule01", {r});
+    }
     return absl::OkStatus();
   }
 
@@ -2077,10 +2082,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleConcatenate(
     }
   }
   if (unnested_concat_operands.size() != concatenate->operand_count()) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         concatenate, HloInstruction::CreateConcatenate(
                          concatenate->shape(), unnested_concat_operands,
-                         concatenate->concatenate_dimension()));
+                         concatenate->concatenate_dimension())));
+    LogAppliedRule("concatenate/rule02", {r});
+    return absl::OkStatus();
   }
 
   // Check if we can merge "adjacent" slice operands which take slices from the
@@ -2148,7 +2155,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleConcatenate(
   if (new_operands.size() < operands.size()) {
     auto replacement = concatenate->AddInstruction(
         concatenate->CloneWithNewOperands(concatenate->shape(), new_operands));
-    ReplaceInstructionIfCompatible(concatenate, replacement);
+    if (ReplaceInstructionIfCompatible(concatenate, replacement)) {
+      LogAppliedRule("concatenate/rule03", {r});
+    }
     return absl::OkStatus();
   }
 
@@ -2184,7 +2193,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleConcatenate(
     HloInstruction* pad = concatenate->AddInstruction(HloInstruction::CreatePad(
         concatenate->shape(), operands[operand_to_pad],
         operands[pad_value_operand]->mutable_operand(0), padding_config));
-    return ReplaceInstruction(concatenate, pad);
+    RETURN_IF_ERROR(ReplaceInstruction(concatenate, pad));
+    LogAppliedRule(
+        is_effective_low_pad ? "concatenate/rule04" : "concatenate/rule05",
+        {r});
+    return absl::OkStatus();
   }
 
   if (absl::c_count(operands, operands[0]) == operands.size() &&
@@ -2198,10 +2211,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleConcatenate(
       broadcast_dims.push_back(i);
     }
     new_shape.DeleteDimension(concatenate_dimension);
-    return ReplaceInstruction(
+    RETURN_IF_ERROR(ReplaceInstruction(
         concatenate,
         MakeBroadcastHlo(MakeReshapeHlo(new_shape, operands[0]).value(),
-                         broadcast_dims, concatenate->shape()));
+                         broadcast_dims, concatenate->shape())));
+    LogAppliedRule("concatenate/rule06", {r - 1});
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
