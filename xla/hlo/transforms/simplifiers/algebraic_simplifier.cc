@@ -6298,10 +6298,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleIota(
 }
 
 absl::Status AlgebraicSimplifierVisitor::HandlePad(HloInstruction* pad) {
+  const int64_t r = Rank(pad);
   if (ShapeUtil::IsZeroElementArray(pad->operand(0)->shape())) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         pad, HloInstruction::CreateBroadcast(pad->shape(),
-                                             pad->mutable_operand(1), {}));
+                                             pad->mutable_operand(1), {})));
+    LogAppliedRule("pad/rule01", {r});
+    return absl::OkStatus();
   }
 
   // Interior padding on one sized dimensions have no effect. As a result it
@@ -6317,10 +6320,12 @@ absl::Status AlgebraicSimplifierVisitor::HandlePad(HloInstruction* pad) {
       }
     }
     if (cleared_interior_padding) {
-      return ReplaceWithNewInstruction(
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           pad,
           HloInstruction::CreatePad(pad->shape(), pad->mutable_operand(0),
-                                    pad->mutable_operand(1), padding_config));
+                                    pad->mutable_operand(1), padding_config)));
+      LogAppliedRule("pad/rule02", {r});
+      return absl::OkStatus();
     }
   }
 
@@ -6348,6 +6353,7 @@ absl::Status AlgebraicSimplifierVisitor::HandlePad(HloInstruction* pad) {
 
   if (all_zero) {
     if (ReplaceInstructionIfCompatible(pad, pad->mutable_operand(0))) {
+      LogAppliedRule("pad/rule03", {r});
       return absl::OkStatus();
     }
   }
@@ -6424,7 +6430,9 @@ absl::Status AlgebraicSimplifierVisitor::HandlePad(HloInstruction* pad) {
       simplifier_->UpdateLayout(pad2->mutable_shape());
       auto broadcast2 = pad->AddInstruction(
           HloInstruction::CreateBroadcast(pad_shape, pad2, padding_dimensions));
-      return ReplaceInstruction(pad, broadcast2);
+      RETURN_IF_ERROR(ReplaceInstruction(pad, broadcast2));
+      LogAppliedRule("pad/pad_of_broadcast");
+      return absl::OkStatus();
     }
   }
 
@@ -6498,7 +6506,9 @@ absl::Status AlgebraicSimplifierVisitor::HandlePad(HloInstruction* pad) {
     }
     TF_RET_CHECK(equal(slice->shape(), pad->shape()));
 
-    return ReplaceInstruction(pad, slice);
+    RETURN_IF_ERROR(ReplaceInstruction(pad, slice));
+    LogAppliedRule("pad/negative_padding_to_slice");
+    return absl::OkStatus();
   }
 
   return absl::OkStatus();
