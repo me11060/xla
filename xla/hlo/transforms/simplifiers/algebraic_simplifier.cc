@@ -5096,11 +5096,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleClamp(HloInstruction* clamp) {
   HloInstruction* to_clamp;
   CHECK(Match(clamp, m::Clamp(m::Op(&clamp_lower_bound), m::Op(&to_clamp),
                               m::Op(&clamp_upper_bound))));
+  const int64_t r = Rank(clamp);
 
   // clamp(a, clamp(a, x, b), b) -> clamp(a, x, b)
   if (Match(to_clamp, m::Clamp(m::Op().Is(clamp_lower_bound), m::Op(),
                                m::Op().Is(clamp_upper_bound))) &&
       ReplaceInstructionIfCompatible(clamp, to_clamp)) {
+    LogAppliedRule("clamp/rule01", {r});
     return absl::OkStatus();
   }
 
@@ -5120,7 +5122,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleClamp(HloInstruction* clamp) {
     // pid/rid < runtime_bound => The clamp(0, pid/rid, upper_bound) is
     // redundant if the runtime_bound <= upper_bound + 1;
     if (runtime_bound != 1 && runtime_bound <= upper_bound + 1) {
-      return ReplaceInstruction(clamp, to_clamp);
+      RETURN_IF_ERROR(ReplaceInstruction(clamp, to_clamp));
+      LogAppliedRule("clamp/rule02", {});
+      return absl::OkStatus();
     }
   }
 
