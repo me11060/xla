@@ -6518,12 +6518,16 @@ absl::Status AlgebraicSimplifierVisitor::HandlePower(HloInstruction* power) {
   VLOG(10) << "trying transform [pow(A, 0) => 1]: " << power->ToString();
   HloInstruction *lhs, *rhs;
   CHECK(Match(power, m::Power(m::Op(&lhs), m::Op(&rhs))));
+  const int64_t r = Rank(power);
   if (IsAll(rhs, 0)) {
-    return ReplaceInstruction(power, MakeScalarLike(power, 1));
+    RETURN_IF_ERROR(ReplaceInstruction(power, MakeScalarLike(power, 1)));
+    LogAppliedRule("power/rule01", {r});
+    return absl::OkStatus();
   }
 
   VLOG(10) << "trying transform [pow(A, 1) => A]: " << power->ToString();
   if (IsAll(rhs, 1) && ReplaceInstructionIfCompatible(power, lhs)) {
+    LogAppliedRule("power/rule02", {r});
     return absl::OkStatus();
   }
 
@@ -6532,16 +6536,20 @@ absl::Status AlgebraicSimplifierVisitor::HandlePower(HloInstruction* power) {
   if (Match(power, m::Power(m::Exp(m::Op(&a)), m::Op(&b)))) {
     auto a_times_b = power->AddInstruction(HloInstruction::CreateBinary(
         power->shape(), HloOpcode::kMultiply, a, b));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         power, HloInstruction::CreateUnary(power->shape(), HloOpcode::kExp,
-                                           a_times_b));
+                                           a_times_b)));
+    LogAppliedRule("power/pow_of_exp");
+    return absl::OkStatus();
   }
 
   VLOG(10) << "trying transform [pow(A, 2) => A*A]: " << power->ToString();
   if (IsAll(rhs, 2)) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         power, HloInstruction::CreateBinary(power->shape(),
-                                            HloOpcode::kMultiply, lhs, lhs));
+                                            HloOpcode::kMultiply, lhs, lhs)));
+    LogAppliedRule("power/rule03", {r});
+    return absl::OkStatus();
   }
 
   // Pow(A, 3) is used in GELU.
@@ -6549,24 +6557,30 @@ absl::Status AlgebraicSimplifierVisitor::HandlePower(HloInstruction* power) {
   if (IsAll(rhs, 3)) {
     HloInstruction* tmp = power->AddInstruction(HloInstruction::CreateBinary(
         power->shape(), HloOpcode::kMultiply, lhs, lhs));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         power, HloInstruction::CreateBinary(power->shape(),
-                                            HloOpcode::kMultiply, lhs, tmp));
+                                            HloOpcode::kMultiply, lhs, tmp)));
+    LogAppliedRule("power/rule04", {r});
+    return absl::OkStatus();
   }
 
   VLOG(10) << "trying transform [pow(A, -1) => 1/A]: " << power->ToString();
   if (IsAll(rhs, -1)) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         power, HloInstruction::CreateBinary(power->shape(), HloOpcode::kDivide,
-                                            MakeScalarLike(lhs, 1), lhs));
+                                            MakeScalarLike(lhs, 1), lhs)));
+    LogAppliedRule("power/rule05", {r});
+    return absl::OkStatus();
   }
 
   VLOG(10) << "trying transform [pow(A, 0.5) => sqrt(A)], for A >= 0: "
            << power->ToString();
   if (IsAllFloat(rhs, 0.5) && IsNonNegative(lhs, options_)) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         power,
-        HloInstruction::CreateUnary(power->shape(), HloOpcode::kSqrt, lhs));
+        HloInstruction::CreateUnary(power->shape(), HloOpcode::kSqrt, lhs)));
+    LogAppliedRule("power/rule06", {r});
+    return absl::OkStatus();
   }
 
   return absl::OkStatus();
