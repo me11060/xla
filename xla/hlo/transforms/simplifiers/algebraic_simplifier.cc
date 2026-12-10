@@ -2324,6 +2324,7 @@ AlgebraicSimplifierVisitor::TryRemoveUpcastAndDowncastSurroundingBinaryOp(
           ShapeUtil::ChangeElementType(bin_op_instr->shape(), final_type),
           {arg_1, arg_2}));
   RETURN_IF_ERROR(ReplaceInstruction(final_convert_instr, new_bin_op));
+  LogAppliedRule("convert/remove_upcast_downcast_binary_op");
   return absl::OkStatus();
 }
 
@@ -6139,7 +6140,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleConvert(
   // removed.  A conversion of a constant can be simplified by making a new
   // constant.
   if (src_type == dest_type) {
-    return ReplaceInstruction(convert, convert->mutable_operand(0));
+    RETURN_IF_ERROR(ReplaceInstruction(convert, convert->mutable_operand(0)));
+    LogAppliedRule("convert/noop");
+    return absl::OkStatus();
   }
 
   // Eliminate a convert pair if it is a no-op. The following are a few
@@ -6154,8 +6157,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleConvert(
   //    $TYPE1) , floor(A), A) -> a case where the first convert has a
   //    fan-out
   if (IsConvertPairNoOp(convert)) {
-    return ReplaceInstruction(convert,
-                              convert->mutable_operand(0)->mutable_operand(0));
+    RETURN_IF_ERROR(ReplaceInstruction(
+        convert, convert->mutable_operand(0)->mutable_operand(0)));
+    LogAppliedRule("convert/noop_pair");
+    return absl::OkStatus();
   }
 
   // Try to replace convert(constant) with a constant of the right type to begin
@@ -6170,8 +6175,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleConvert(
     ASSIGN_OR_RETURN(Literal dest_literal,
                      constant->literal().Convert(dest_type));
     VLOG(10) << "Replacing convert(constant) with constant";
-    return ReplaceWithNewInstruction(
-        convert, HloInstruction::CreateConstant(std::move(dest_literal)));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
+        convert, HloInstruction::CreateConstant(std::move(dest_literal))));
+    LogAppliedRule("convert/constant_fold");
+    return absl::OkStatus();
   }
 
   return TryRemoveUpcastAndDowncastSurroundingBinaryOp(convert);
