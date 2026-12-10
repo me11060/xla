@@ -4886,10 +4886,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleMaximum(
     HloInstruction* maximum) {
   HloInstruction *lhs, *rhs;
   CHECK(Match(maximum, m::Maximum(m::Op(&lhs), m::Op(&rhs))));
+  const int64_t r = Rank(maximum);
 
   // max(x, x) -> x
   if (lhs == rhs) {
-    return ReplaceInstruction(maximum, lhs);
+    RETURN_IF_ERROR(ReplaceInstruction(maximum, lhs));
+    LogAppliedRule("maximum/rule01", {r});
+    return absl::OkStatus();
   }
 
   // max(x, -inf) -> x
@@ -4903,22 +4906,30 @@ absl::Status AlgebraicSimplifierVisitor::HandleMaximum(
     PrimitiveType rhs_ty = rhs->shape().element_type();
     Literal min_val_lhs = LiteralUtil::MinValue(lhs_ty);
     if (rhs_ty == ty && IsAll(lhs, min_val_lhs)) {
-      return ReplaceInstruction(maximum, rhs);
+      RETURN_IF_ERROR(ReplaceInstruction(maximum, rhs));
+      LogAppliedRule("maximum/rule02", {r});
+      return absl::OkStatus();
     }
     Literal min_val_rhs = LiteralUtil::MinValue(rhs_ty);
     if (lhs_ty == ty && IsAll(rhs, min_val_rhs)) {
-      return ReplaceInstruction(maximum, lhs);
+      RETURN_IF_ERROR(ReplaceInstruction(maximum, lhs));
+      LogAppliedRule("maximum/rule02", {r});
+      return absl::OkStatus();
     }
   }
 
   // max(max(x, y), y) -> max(x, y)
   // max(max(x, y), x) -> max(x, y)
   if (Match(lhs, m::MaximumAnyOrder(m::Op(), m::Op().Is(rhs)))) {
-    return ReplaceInstruction(maximum, lhs);
+    RETURN_IF_ERROR(ReplaceInstruction(maximum, lhs));
+    LogAppliedRule("maximum/rule03", {r});
+    return absl::OkStatus();
   }
   // max(x, max(x, y)) -> max(x, y)
   if (Match(rhs, m::Maximum(m::Op().Is(lhs), m::Op()))) {
-    return ReplaceInstruction(maximum, rhs);
+    RETURN_IF_ERROR(ReplaceInstruction(maximum, rhs));
+    LogAppliedRule("maximum/rule04", {r});
+    return absl::OkStatus();
   }
   // max(y, max(x, y)) -> max(y, x)
   // Note that we cannot simplify to max(x, y) here, as for the case that x and
@@ -4926,6 +4937,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleMaximum(
   if (Match(rhs, m::Maximum(m::Op(), m::Op().Is(lhs)))) {
     RETURN_IF_ERROR(maximum->ReplaceOperandWith(1, rhs->mutable_operand(0)));
     MarkAsChanged();
+    LogAppliedRule("maximum/rule05", {r});
     return absl::OkStatus();
   }
 
@@ -4943,7 +4955,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleMaximum(
                      MinMaxToClamp(clamp_lower_bound_bcast, to_clamp,
                                    clamp_upper_bound_bcast, simplifier_));
     if (clamp) {
-      return ReplaceWithNewInstruction(maximum, std::move(clamp));
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(maximum, std::move(clamp)));
+      LogAppliedRule("maximum/rule06", {r});
+      return absl::OkStatus();
     }
   }
 
@@ -4958,6 +4972,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleMaximum(
                          m::Op(&clamp_upper_bound))))) {
     if (max_operand == clamp_lower_bound &&
         ReplaceInstructionIfCompatible(maximum, clamp)) {
+      LogAppliedRule("maximum/rule07", {r});
       return absl::OkStatus();
     }
   }
@@ -4983,9 +4998,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleMaximum(
                      MakeBinaryHlo(HloOpcode::kMaximum, lhs->mutable_operand(0),
                                    rhs->mutable_operand(0)));
     VLOG(10) << "Sinking nondecreasing op through max";
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         maximum, HloInstruction::CreateUnary(maximum->shape(), lhs->opcode(),
-                                             new_maximum));
+                                             new_maximum)));
+    LogAppliedRule("maximum/sink_nondecreasing_sublinear");
+    return absl::OkStatus();
   }
 
   return absl::OkStatus();
