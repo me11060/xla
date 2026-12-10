@@ -1487,8 +1487,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcast(
     auto new_unary = unary_op->parent()->AddInstruction(
         unary_op->CloneWithNewOperands(inner_bitcast->operand(0)->shape(),
                                        {inner_bitcast->mutable_operand(0)}));
-    return ReplaceWithNewInstruction(
-        bitcast, HloInstruction::CreateBitcast(bitcast->shape(), new_unary));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
+        bitcast, HloInstruction::CreateBitcast(bitcast->shape(), new_unary)));
+    LogAppliedRule("bitcast/unary_of_bitcast");
+    return absl::OkStatus();
   }
 
   // If a bitcast feeds a bitcast, make it a single bitcast.
@@ -1501,6 +1503,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcast(
     auto new_bitcast = HloInstruction::CreateBitcast(bitcast->shape(), op);
     HloInstruction* new_bitcast_ptr = new_bitcast.get();
     RETURN_IF_ERROR(ReplaceWithNewInstruction(bitcast, std::move(new_bitcast)));
+    LogAppliedRule("bitcast/bitcast_of_bitcast");
     bitcast = new_bitcast_ptr;
   }
 
@@ -1512,6 +1515,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcast(
 
   // All bitcasts can be eliminated (assuming layout constraints are satisfied).
   if (ReplaceInstructionIfCompatible(bitcast, new_bitcast)) {
+    LogAppliedRule("bitcast/noop");
     bitcast = new_bitcast;
   }
 
@@ -2832,9 +2836,14 @@ absl::Status AlgebraicSimplifierVisitor::SimplifyTransposeOfBroadcast(
       return absl::OkStatus();
     }
   }
-  return ReplaceInstruction(
+  const bool is_bitcast = transpose->opcode() == HloOpcode::kBitcast;
+  RETURN_IF_ERROR(ReplaceInstruction(
       transpose, MakeBroadcastHlo(broadcast->mutable_operand(0), new_bcast_dims,
-                                  transpose->shape()));
+                                  transpose->shape())));
+  if (is_bitcast) {
+    LogAppliedRule("bitcast/transpose_of_broadcast");
+  }
+  return absl::OkStatus();
 }
 
 absl::StatusOr<bool>
@@ -6594,6 +6603,7 @@ AlgebraicSimplifierVisitor::TryRemovingBitcastOrReshapeTransposeChain(
     if (is_nop && starting_instruction != nullptr &&
         IsIdentityPermutation(permutation)) {
       HloInstruction* new_operand = starting_instruction->mutable_operand(0);
+      const HloOpcode op = instruction->opcode();
       bool replace_success = false;
       if (options_.is_layout_sensitive()) {
         if (ShapeUtil::Equal(instruction->shape(), new_operand->shape())) {
@@ -6622,6 +6632,13 @@ AlgebraicSimplifierVisitor::TryRemovingBitcastOrReshapeTransposeChain(
       if (replace_success) {
         VLOG(2) << "Deleting bitcast-or-reshape-transpose chain: "
                 << instruction->ToString();
+        if (op == HloOpcode::kBitcast) {
+          LogAppliedRule("bitcast/remove_chain");
+        } else if (op == HloOpcode::kReshape) {
+          LogAppliedRule("reshape/remove_chain");
+        } else if (op == HloOpcode::kTranspose) {
+          LogAppliedRule("transpose/remove_chain");
+        }
         return true;
       }
     }
