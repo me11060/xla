@@ -2920,11 +2920,16 @@ absl::Status AlgebraicSimplifierVisitor::SimplifyTransposeOfBroadcast(
     }
   }
   const bool is_bitcast = transpose->opcode() == HloOpcode::kBitcast;
+  const bool is_transpose = transpose->opcode() == HloOpcode::kTranspose;
+  const int64_t r1 = Rank(broadcast->operand(0));
+  const int64_t r2 = Rank(broadcast) - r1;
   RETURN_IF_ERROR(ReplaceInstruction(
       transpose, MakeBroadcastHlo(broadcast->mutable_operand(0), new_bcast_dims,
                                   transpose->shape())));
   if (is_bitcast) {
     LogAppliedRule("bitcast/transpose_of_broadcast");
+  } else if (is_transpose) {
+    LogAppliedRule("transpose/rule06", {r1, r2});
   }
   return absl::OkStatus();
 }
@@ -10346,8 +10351,10 @@ absl::StatusOr<bool> AlgebraicSimplifierVisitor::TryFoldTransposeIntoScatter(
 
 absl::Status AlgebraicSimplifierVisitor::HandleTranspose(
     HloInstruction* transpose) {
+  const int64_t r = Rank(transpose);
   ASSIGN_OR_RETURN(bool folded, TryFoldTransposeIntoScatter(transpose));
   if (folded) {
+    LogAppliedRule("transpose/fold_into_scatter");
     return absl::OkStatus();
   }
 
@@ -10355,15 +10362,19 @@ absl::Status AlgebraicSimplifierVisitor::HandleTranspose(
   if (std::is_sorted(transpose->dimensions().begin(),
                      transpose->dimensions().end())) {
     VLOG(10) << "deleting no-op transpose";
-    return ReplaceInstruction(transpose, operand);
+    RETURN_IF_ERROR(ReplaceInstruction(transpose, operand));
+    LogAppliedRule("transpose/rule01", {r});
+    return absl::OkStatus();
   }
 
   if (HloOpcode::kTranspose == operand->opcode()) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         transpose, HloInstruction::CreateTranspose(
                        transpose->shape(), operand->mutable_operand(0),
                        ComposePermutations(operand->dimensions(),
-                                           transpose->dimensions())));
+                                           transpose->dimensions()))));
+    LogAppliedRule("transpose/rule02", {r});
+    return absl::OkStatus();
   }
 
   ASSIGN_OR_RETURN(bool chain_removed,
@@ -10437,6 +10448,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleTranspose(
   };
   ASSIGN_OR_RETURN(bool did_transpose_of_dot, do_transpose_of_dot());
   if (did_transpose_of_dot) {
+    LogAppliedRule("transpose/transpose_of_dot");
     return absl::OkStatus();
   }
 
@@ -10501,6 +10513,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleTranspose(
       return true;
     }());
     if (did_transform) {
+      LogAppliedRule("transpose/transpose_of_dot");
       return absl::OkStatus();
     }
   }
@@ -10508,18 +10521,23 @@ absl::Status AlgebraicSimplifierVisitor::HandleTranspose(
   // Replace transpose with a reshape if more than one degenerate method is
   // permuted.
   if (OnlyPermutesDegenerateDims(transpose->shape(), transpose->dimensions())) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         transpose, HloInstruction::CreateReshape(
-                       transpose->shape(), transpose->mutable_operand(0)));
+                       transpose->shape(), transpose->mutable_operand(0))));
+    LogAppliedRule("transpose/rule03", {r});
+    return absl::OkStatus();
   }
 
   if (operand->opcode() == HloOpcode::kRng && operand->user_count() == 1) {
     *operand->mutable_shape() = transpose->shape();
-    return ReplaceInstruction(transpose, operand);
+    RETURN_IF_ERROR(ReplaceInstruction(transpose, operand));
+    LogAppliedRule("transpose/rule04", {r});
+    return absl::OkStatus();
   }
 
   if (options_.is_layout_sensitive() && TransposeIsBitcast(transpose)) {
     ReplaceWithBitcast(transpose);
+    LogAppliedRule("transpose/to_bitcast");
     return absl::OkStatus();
   }
 
@@ -10673,6 +10691,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleTranspose(
         }()));
     if (did_transform) {
       MarkAsChanged();
+      LogAppliedRule("transpose/depth_to_space");
       return absl::OkStatus();
     }
   }
