@@ -7405,13 +7405,16 @@ int64_t CountElementsLessThan(absl::Span<const int64_t> elements,
 
 absl::Status AlgebraicSimplifierVisitor::HandleReverse(
     HloInstruction* reverse) {
+  const int64_t r = Rank(reverse);
   // When all the dimensions to reverse are trivial (i.e. the bound is 1),
   // there is nothing to be done.
   auto dim_is_one = [&](int64_t i) -> bool {
     return reverse->shape().dimensions(i) == 1;
   };
   if (absl::c_all_of(reverse->dimensions(), dim_is_one)) {
-    return ReplaceInstruction(reverse, reverse->mutable_operand(0));
+    RETURN_IF_ERROR(ReplaceInstruction(reverse, reverse->mutable_operand(0)));
+    LogAppliedRule("reverse/rule01", {r});
+    return absl::OkStatus();
   }
   if (!options_.is_layout_sensitive()) {
     absl::Span<const int64_t> reverse_dims = reverse->dimensions();
@@ -7430,11 +7433,15 @@ absl::Status AlgebraicSimplifierVisitor::HandleReverse(
                                std::back_inserter(intersect));
       absl::c_set_difference(uni, intersect, std::back_inserter(sym_diff));
       if (sym_diff.empty()) {
-        return ReplaceInstruction(reverse, inner->mutable_operand(0));
+        RETURN_IF_ERROR(ReplaceInstruction(reverse, inner->mutable_operand(0)));
+        LogAppliedRule("reverse/rule02", {r});
+        return absl::OkStatus();
       }
       absl::Span<const int64_t> new_dimensions = absl::MakeConstSpan(sym_diff);
-      return ReplaceInstruction(
-          reverse, *MakeReverseHlo(inner->mutable_operand(0), new_dimensions));
+      RETURN_IF_ERROR(ReplaceInstruction(
+          reverse, *MakeReverseHlo(inner->mutable_operand(0), new_dimensions)));
+      LogAppliedRule("reverse/rule02", {r});
+      return absl::OkStatus();
     }
     // reverse(ElementWiseBinOp(x, constant)) ==>
     // ElementWiseBinOp(reverse(x), constant)
@@ -7456,18 +7463,22 @@ absl::Status AlgebraicSimplifierVisitor::HandleReverse(
       HloInstruction* hlo;
       if (match_with_scalar(inner->mutable_operand(0))) {
         hlo = inner->mutable_operand(1);
-        return ReplaceWithNewInstruction(
+        RETURN_IF_ERROR(ReplaceWithNewInstruction(
             reverse,
             HloInstruction::CreateBinary(inner->shape(), inner_opcode,
                                          inner->mutable_operand(0),
-                                         *MakeReverseHlo(hlo, reverse_dims)));
+                                         *MakeReverseHlo(hlo, reverse_dims))));
+        LogAppliedRule("reverse/rule03", {r});
+        return absl::OkStatus();
       } else if (match_with_scalar(inner->mutable_operand(1))) {
         hlo = inner->mutable_operand(0);
-        return ReplaceWithNewInstruction(
+        RETURN_IF_ERROR(ReplaceWithNewInstruction(
             reverse,
             HloInstruction::CreateBinary(inner->shape(), inner_opcode,
                                          *MakeReverseHlo(hlo, reverse_dims),
-                                         inner->mutable_operand(1)));
+                                         inner->mutable_operand(1))));
+        LogAppliedRule("reverse/rule03", {r});
+        return absl::OkStatus();
       } else {
         return absl::OkStatus();
       }
@@ -7482,6 +7493,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleReverse(
           inner->ReshapeMerelyInsertsOrDeletes1SizedDimensions();
       if (reshape_degenerate.has_value() &&
           reshape_degenerate->deleted_dimensions.empty()) {
+        const int64_t r1 = Rank(inner->operand(0));
+        const int64_t r2 =
+            static_cast<int64_t>(reshape_degenerate->inserted_dimensions.size());
         std::vector<int64_t> new_reverse_dims;
         // for each reverse dimension dim, count the number of degenerate
         // dimensions that are added 'before' dim by the reshape operation.
@@ -7498,12 +7512,14 @@ absl::Status AlgebraicSimplifierVisitor::HandleReverse(
           new_reverse_dims.push_back(new_dim);
         }
 
-        return ReplaceInstruction(
+        RETURN_IF_ERROR(ReplaceInstruction(
             reverse,
             *MakeReshapeHlo(
                 *inner_shape,
                 *MakeReverseHlo(reverse->mutable_operand(0)->mutable_operand(0),
-                                new_reverse_dims)));
+                                new_reverse_dims))));
+        LogAppliedRule("reverse/rule04", {r1, r2});
+        return absl::OkStatus();
       }
     }
   }
