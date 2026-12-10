@@ -10223,6 +10223,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleSqrt(HloInstruction* sqrt) {
   HloInstruction* sqrt_operand = sqrt->mutable_operand(0);
   if (sqrt_operand->opcode() == HloOpcode::kMultiply &&
       sqrt_operand->operand(0) == sqrt_operand->operand(1)) {
+    const int64_t r = Rank(sqrt);
     PrimitiveType element_type = sqrt_operand->shape().element_type();
     // For 'A' of type C{64,128}, |A| has type F{32,64}, and the transformation
     // requires an additional cast.
@@ -10235,13 +10236,17 @@ absl::Status AlgebraicSimplifierVisitor::HandleSqrt(HloInstruction* sqrt) {
           sqrt->parent()->AddInstruction(HloInstruction::CreateUnary(
               abs_shape, HloOpcode::kAbs, sqrt_operand->mutable_operand(0)));
 
-      return ReplaceWithNewInstruction(
-          sqrt, HloInstruction::CreateConvert(sqrt_operand->shape(), abs));
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
+          sqrt, HloInstruction::CreateConvert(sqrt_operand->shape(), abs)));
+      LogAppliedRule("sqrt/rule01", {r});
+      return absl::OkStatus();
     }
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         sqrt, HloInstruction::CreateUnary(
                   sqrt_operand->mutable_operand(0)->shape(), HloOpcode::kAbs,
-                  sqrt_operand->mutable_operand(0)));
+                  sqrt_operand->mutable_operand(0))));
+    LogAppliedRule("sqrt/rule01", {r});
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
