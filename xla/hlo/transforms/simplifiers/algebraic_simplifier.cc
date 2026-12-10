@@ -5437,9 +5437,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleNegate(HloInstruction* negate) {
 absl::Status AlgebraicSimplifierVisitor::HandleNot(
     HloInstruction* logical_not) {
   // not(not(x)) => x
+  const int64_t r = Rank(logical_not);
   HloInstruction* x;
   if (Match(logical_not, m::Not(m::Not(m::Op(&x)))) &&
       ReplaceInstructionIfCompatible(logical_not, x)) {
+    LogAppliedRule("not/rule01", {r});
     return absl::OkStatus();
   }
   return absl::OkStatus();
