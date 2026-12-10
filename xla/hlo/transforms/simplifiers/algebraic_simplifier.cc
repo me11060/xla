@@ -9561,7 +9561,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
           hlo->AddInstruction(HloInstruction::CreateBroadcast(
               *output_shapes[i], init_values[i], {})));
     }
-    return replace_with_span(broadcast_inits);
+    RETURN_IF_ERROR(replace_with_span(broadcast_inits));
+    LogAppliedRule("reduce_window/zero_size");
+    return absl::OkStatus();
   }
   if (ShapeUtil::IsScalar(*input_shapes[0]) &&
       (!multi_output_reduce_window ||
@@ -9584,7 +9586,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
       }
       maps.push_back(inputs[i]);
     }
-    return replace_with_span(maps);
+    RETURN_IF_ERROR(replace_with_span(maps));
+    LogAppliedRule("reduce_window/scalar");
+    return absl::OkStatus();
   }
   // Turn trivial variadic reduce windows into normal reduce windows.
   auto reduce_function_root = reduce_window->to_apply()->root_instruction();
@@ -9605,8 +9609,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
         reduce_window->AddInstruction(HloInstruction::CreateReduceWindow(
             *output_shapes[0], inputs[0], init_values[0],
             reduce_window->window(), new_function));
-    return ReplaceWithNewInstruction(
-        reduce_window, HloInstruction::CreateTuple({new_reduce_window}));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
+        reduce_window, HloInstruction::CreateTuple({new_reduce_window})));
+    LogAppliedRule("reduce_window/unwrap_trivial_tuple");
+    return absl::OkStatus();
   }
   if (multi_output_reduce_window) {
     return absl::OkStatus();
@@ -9727,10 +9733,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
           reduce_window->AddInstruction(HloInstruction::CreateBroadcast(
               reduce_window->shape(), val_const, {}));
 
-      return ReplaceWithNewInstruction(
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           reduce_window,
           HloInstruction::CreateBinary(reduce_window->shape(),
-                                       HloOpcode::kMultiply, val_bcast, count));
+                                       HloOpcode::kMultiply, val_bcast, count)));
+      LogAppliedRule("reduce_window/broadcast_const_sum_to_iota");
+      return absl::OkStatus();
     }
   }
 
@@ -9775,7 +9783,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
       ASSIGN_OR_RETURN(new_op, MakePadHlo(new_op, init_value, padding_config));
     }
 
-    return ReplaceInstruction(reduce_window, new_op);
+    RETURN_IF_ERROR(ReplaceInstruction(reduce_window, new_op));
+    LogAppliedRule("reduce_window/unit_window");
+    return absl::OkStatus();
   }
 
   if (options_.enable_window_reduce_to_reduce_replacement()) {
@@ -9818,9 +9828,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
           /*init_value=*/reduce_window->mutable_operand(1),
           /*dimensions_to_reduce=*/effective_reduce_dims,
           /*reduce_computation=*/function));
-      return ReplaceWithNewInstruction(
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           reduce_window,
-          HloInstruction::CreateReshape(reduce_window->shape(), reduce));
+          HloInstruction::CreateReshape(reduce_window->shape(), reduce)));
+      LogAppliedRule("reduce_window/to_reduce");
+      return absl::OkStatus();
     }
   }
 
@@ -9983,10 +9995,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
     auto fadd = [hlo](std::unique_ptr<HloInstruction> x) {
       return hlo->AddInstruction(std::move(x));
     };
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         reduce_window, HloInstruction::CreateBroadcastSequence(
                            /*output_shape=*/reduce_window->shape(),
-                           /*operand=*/new_reduce_window_operand, fadd));
+                           /*operand=*/new_reduce_window_operand, fadd)));
+    LogAppliedRule("reduce_window/pad_to_broadcast");
+    return absl::OkStatus();
   }
 
   // Carry out the folding of the pad into reduce_window.
@@ -10010,13 +10024,15 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
     }
   }
 
-  return ReplaceWithNewInstruction(
+  RETURN_IF_ERROR(ReplaceWithNewInstruction(
       reduce_window, HloInstruction::CreateReduceWindow(
                          /*shape=*/reduce_window->shape(),
                          /*operand=*/new_reduce_window_operand,
                          /*init_value=*/reduce_window->mutable_operand(1),
                          /*window=*/new_window,
-                         /*reduce_computation=*/function));
+                         /*reduce_computation=*/function)));
+  LogAppliedRule("reduce_window/fold_pad");
+  return absl::OkStatus();
 }
 
 absl::Status AlgebraicSimplifierVisitor::HandleSelect(HloInstruction* select) {
