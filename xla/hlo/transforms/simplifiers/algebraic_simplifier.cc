@@ -5424,9 +5424,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
 
 absl::Status AlgebraicSimplifierVisitor::HandleNegate(HloInstruction* negate) {
   // negate(negate(x)) => x
+  const int64_t r = Rank(negate);
   HloInstruction* x;
   if (Match(negate, m::Negate(m::Negate(m::Op(&x)))) &&
       ReplaceInstructionIfCompatible(negate, x)) {
+    LogAppliedRule("negate/rule01", {r});
     return absl::OkStatus();
   }
   return absl::OkStatus();
