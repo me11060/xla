@@ -88,6 +88,27 @@ namespace m = match;
 
 using primitive_util::NativeTypeOf;
 
+int64_t Rank(const HloInstruction* inst) {
+  return static_cast<int64_t>(inst->shape().dimensions().size());
+}
+
+void LogAppliedRule(absl::string_view rule_id,
+                    absl::Span<const int64_t> ranks) {
+  std::string ranks_str = "[";
+  for (size_t i = 0; i < ranks.size(); ++i) {
+    if (i > 0) {
+      absl::StrAppend(&ranks_str, ",");
+    }
+    absl::StrAppend(&ranks_str, ranks[i]);
+  }
+  absl::StrAppend(&ranks_str, "]");
+  LOG(INFO) << "[ALGSIMP_RULE] rule=" << rule_id << " ranks=" << ranks_str;
+}
+
+[[maybe_unused]] void LogAppliedRule(absl::string_view rule_id) {
+  LOG(INFO) << "[ALGSIMP_RULE] rule=" << rule_id;
+}
+
 // Unwraps broadcasts hunting for a constant.  If we find one, checks if the
 // constant contains only the given value.
 bool IsAll(const HloInstruction* op, int8_t value) {
@@ -863,7 +884,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleAbs(HloInstruction* abs) {
   VLOG(10) << "trying transform [Abs(A) => A] " << abs->ToString()
            << " Abs operand is: " << abs_operand->ToString();
   if (IsNonNegative(abs->operand(0), options_)) {
-    return ReplaceInstruction(abs, abs_operand);
+    const int64_t r = Rank(abs);
+    RETURN_IF_ERROR(ReplaceInstruction(abs, abs_operand));
+    LogAppliedRule("abs/rule01", {r});
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
