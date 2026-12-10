@@ -9523,9 +9523,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleReducePrecision(
           primitive_util::ExponentWidth(element_type) &&
       reduce_precision->mantissa_bits() + 1 ==
           primitive_util::SignificandWidth(element_type)) {
-    return ReplaceInstruction(
+    RETURN_IF_ERROR(ReplaceInstruction(
         /*old_instruction=*/hlo,
-        /*new_instruction=*/reduce_precision->mutable_operand(0));
+        /*new_instruction=*/reduce_precision->mutable_operand(0)));
+    LogAppliedRule("reduce_precision/noop");
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
