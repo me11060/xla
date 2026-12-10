@@ -1401,6 +1401,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleAnd(
     HloInstruction* logical_and) {
   HloInstruction *lhs, *rhs;
   CHECK(Match(logical_and, m::And(m::Op(&lhs), m::Op(&rhs))));
+  const int64_t r = Rank(logical_and);
+  const bool is_pred =
+      ShapeUtil::HasPrimitiveType(logical_and->shape(), xla::PRED);
   // Simplify logical and
   if (ShapeUtil::HasPrimitiveType(lhs->shape(), xla::PRED) &&
       ShapeUtil::HasPrimitiveType(rhs->shape(), xla::PRED)) {
@@ -1408,12 +1411,14 @@ absl::Status AlgebraicSimplifierVisitor::HandleAnd(
     VLOG(10) << "trying transform [A && True => A]: "
              << logical_and->ToString();
     if (IsAll(rhs, 1) && ReplaceInstructionIfCompatible(logical_and, lhs)) {
+      LogAppliedRule("and/rule01", {r});
       return absl::OkStatus();
     }
     // True && A => A
     VLOG(10) << "trying transform [True && A => A]: "
              << logical_and->ToString();
     if (IsAll(lhs, 1) && ReplaceInstructionIfCompatible(logical_and, rhs)) {
+      LogAppliedRule("and/rule02", {r});
       return absl::OkStatus();
     }
   }
@@ -1422,6 +1427,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleAnd(
   VLOG(10) << "trying transform [A && False => False]: "
            << logical_and->ToString();
   if (IsAll(rhs, 0) && ReplaceInstructionIfCompatible(logical_and, rhs)) {
+    LogAppliedRule(is_pred ? "and/rule03" : "and/rule04", {r});
     return absl::OkStatus();
   }
 
@@ -1429,6 +1435,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleAnd(
   VLOG(10) << "trying transform [False && A => False]: "
            << logical_and->ToString();
   if (IsAll(lhs, 0) && ReplaceInstructionIfCompatible(logical_and, lhs)) {
+    LogAppliedRule(is_pred ? "and/rule05" : "and/rule06", {r});
     return absl::OkStatus();
   }
 
@@ -1436,6 +1443,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleAnd(
   ASSIGN_OR_RETURN(bool found_tautological_compare,
                    TrySimplifyTautologicalCompare(logical_and));
   if (found_tautological_compare) {
+    LogAppliedRule("and/rule07", {r});
     return absl::OkStatus();
   }
 
