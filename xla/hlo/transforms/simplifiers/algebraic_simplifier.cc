@@ -5557,6 +5557,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleGetTupleElement(
     if (ReplaceInstructionIfCompatible(
             get_tuple_element,
             operand->mutable_operand(get_tuple_element->tuple_index()))) {
+      LogAppliedRule("get_tuple_element/gte_of_tuple");
       return absl::OkStatus();
     }
   }
