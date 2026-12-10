@@ -2401,16 +2401,20 @@ absl::Status AlgebraicSimplifierVisitor::HandleConstant(
 absl::Status AlgebraicSimplifierVisitor::HandleSubtract(HloInstruction* sub) {
   HloInstruction *lhs, *rhs;
   CHECK(Match(sub, m::Subtract(m::Op(&lhs), m::Op(&rhs))));
+  const int64_t r = Rank(sub);
   // A - A => 0
   if (options_.enable_fast_math() ||
       ShapeUtil::ElementIsIntegral(sub->shape())) {
     if (lhs == rhs) {
-      return ReplaceInstruction(sub, MakeScalarLike(sub, 0));
+      RETURN_IF_ERROR(ReplaceInstruction(sub, MakeScalarLike(sub, 0)));
+      LogAppliedRule("subtract/rule01", {r});
+      return absl::OkStatus();
     }
   }
   // A - 0 => A
   VLOG(10) << "trying transform [A - 0 => A]: " << sub->ToString();
   if (IsAll(rhs, 0) && ReplaceInstructionIfCompatible(sub, lhs)) {
+    LogAppliedRule("subtract/rule02", {r});
     return absl::OkStatus();
   }
 
@@ -2426,9 +2430,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleSubtract(HloInstruction* sub) {
       negative_const = rhs->AddInstruction(HloInstruction::CreateBroadcast(
           broadcast->shape(), negative_const, broadcast->dimensions()));
     }
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         sub, HloInstruction::CreateBinary(sub->shape(), HloOpcode::kAdd, lhs,
-                                          negative_const));
+                                          negative_const)));
+    LogAppliedRule("subtract/rule03", {r});
+    return absl::OkStatus();
   }
 
   // A - (A - B) => B
@@ -2438,6 +2444,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleSubtract(HloInstruction* sub) {
        options_.enable_fast_math())) {
     VLOG(10) << "trying transform [x - (x - y) => y]: " << sub->ToString();
     if (ReplaceInstructionIfCompatible(sub, rhs)) {
+      LogAppliedRule("subtract/rule04", {r});
       return absl::OkStatus();
     }
   }
@@ -2449,9 +2456,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleSubtract(HloInstruction* sub) {
       (ShapeUtil::ElementIsIntegral(sub->shape()) ||
        options_.enable_fast_math())) {
     VLOG(10) << "trying transform [x - (x + y) => -y]: " << sub->ToString();
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         sub,
-        HloInstruction::CreateUnary(sub->shape(), HloOpcode::kNegate, rhs));
+        HloInstruction::CreateUnary(sub->shape(), HloOpcode::kNegate, rhs)));
+    LogAppliedRule("subtract/rule05", {r});
+    return absl::OkStatus();
   }
 
   // (A + B) - A => B
@@ -2465,6 +2474,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleSubtract(HloInstruction* sub) {
     VLOG(10) << "trying transform [(x + y) - x => y]: " << sub->ToString();
     HloInstruction* operand_to_replace_with = (x2 == rhs) ? x1 : x2;
     if (ReplaceInstructionIfCompatible(sub, operand_to_replace_with)) {
+      LogAppliedRule("subtract/rule06", {r});
       return absl::OkStatus();
     }
   }
