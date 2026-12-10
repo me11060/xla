@@ -6241,7 +6241,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleComplex(
   HloInstruction *c0, *c1;
   if (Match(complex, m::Complex(m::Real(m::Op(&c0)), m::Imag(m::Op(&c1)))) &&
       c0 == c1) {
-    return ReplaceInstruction(complex, c0);
+    RETURN_IF_ERROR(ReplaceInstruction(complex, c0));
+    LogAppliedRule("complex/complex_of_real_imag");
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
