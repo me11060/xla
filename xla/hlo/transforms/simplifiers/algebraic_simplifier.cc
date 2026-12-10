@@ -105,7 +105,7 @@ void LogAppliedRule(absl::string_view rule_id,
   LOG(INFO) << "[ALGSIMP_RULE] rule=" << rule_id << " ranks=" << ranks_str;
 }
 
-[[maybe_unused]] void LogAppliedRule(absl::string_view rule_id) {
+void LogAppliedRule(absl::string_view rule_id) {
   LOG(INFO) << "[ALGSIMP_RULE] rule=" << rule_id;
 }
 
@@ -895,15 +895,18 @@ absl::Status AlgebraicSimplifierVisitor::HandleAbs(HloInstruction* abs) {
 absl::Status AlgebraicSimplifierVisitor::HandleAdd(HloInstruction* add) {
   HloInstruction *lhs, *rhs;
   CHECK(Match(add, m::Add(m::Op(&lhs), m::Op(&rhs))));
+  const int64_t r = Rank(add);
 
   // A + 0 => A
   VLOG(10) << "trying transform [A + 0 => A]: " << add->ToString();
   if (IsAll(rhs, 0) && ReplaceInstructionIfCompatible(add, lhs)) {
+    LogAppliedRule("add/rule01", {r});
     return absl::OkStatus();
   }
   // 0 + A => A
   VLOG(10) << "trying transform [0 + A => A]: " << add->ToString();
   if (IsAll(lhs, 0) && ReplaceInstructionIfCompatible(add, rhs)) {
+    LogAppliedRule("add/rule02", {r});
     return absl::OkStatus();
   }
 
@@ -911,9 +914,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleAdd(HloInstruction* add) {
   // rules below simpler.
   VLOG(10) << "trying transform [Const + A => A + Const]";
   if (Match(add, m::Add(m::Constant(), m::NonConstant()))) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         add,
-        HloInstruction::CreateBinary(add->shape(), HloOpcode::kAdd, rhs, lhs));
+        HloInstruction::CreateBinary(add->shape(), HloOpcode::kAdd, rhs, lhs)));
+    LogAppliedRule("add/rule03", {r});
+    return absl::OkStatus();
   }
 
   // Reassociate to allow constant folding.
@@ -936,9 +941,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleAdd(HloInstruction* add) {
       sum_of_constants = add->AddInstruction(
           HloInstruction::CreateBroadcast(add->shape(), sum_of_constants, {}));
     }
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         add, HloInstruction::CreateBinary(add->shape(), HloOpcode::kAdd, a,
-                                          sum_of_constants));
+                                          sum_of_constants)));
+    LogAppliedRule("add/rule04", {r});
+    return absl::OkStatus();
   }
 
   VLOG(10) << "trying transform [(C1 - A) + C2 => (C1 + C2) - A]";
@@ -954,9 +961,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleAdd(HloInstruction* add) {
       sum_of_constants = add->AddInstruction(
           HloInstruction::CreateBroadcast(add->shape(), sum_of_constants, {}));
     }
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         add, HloInstruction::CreateBinary(add->shape(), HloOpcode::kSubtract,
-                                          sum_of_constants, a));
+                                          sum_of_constants, a)));
+    LogAppliedRule("add/rule05", {r});
+    return absl::OkStatus();
   }
 
   // A + (B - A) => B
@@ -969,6 +978,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleAdd(HloInstruction* add) {
        options_.enable_fast_math())) {
     VLOG(10) << "trying transform [x + (y - x) => y]: " << add->ToString();
     if (ReplaceInstructionIfCompatible(add, y)) {
+      LogAppliedRule("add/rule06", {r});
       return absl::OkStatus();
     }
   }
@@ -1011,7 +1021,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleAdd(HloInstruction* add) {
         lhs->shape(), lhs, add_partial,
         absl::MakeSpan(rhs->operands()).subspan(2));
 
-    return ReplaceWithNewInstruction(add, std::move(dynamic_update_slice_full));
+    RETURN_IF_ERROR(
+        ReplaceWithNewInstruction(add, std::move(dynamic_update_slice_full)));
+    LogAppliedRule("add/rule07", {r});
+    return absl::OkStatus();
   }
 
   // A*C + B*C => (A+B)*C
@@ -1047,12 +1060,14 @@ absl::Status AlgebraicSimplifierVisitor::HandleAdd(HloInstruction* add) {
       (lhs->user_count() == 1 && rhs->user_count() == 1) &&
       (ShapeUtil::ElementIsIntegral(add->shape()) ||
        options_.enable_floats_are_real() || IsAllFpConstantPowerOf2(c))) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         add, HloInstruction::CreateBinary(
                  add->shape(), HloOpcode::kMultiply,
                  lhs->AddInstruction(HloInstruction::CreateBinary(
                      add->shape(), HloOpcode::kAdd, a, b)),
-                 c));
+                 c)));
+    LogAppliedRule("add/rule08", {r});
+    return absl::OkStatus();
   }
 
   if (options_.is_layout_sensitive()) {
@@ -1195,27 +1210,35 @@ absl::Status AlgebraicSimplifierVisitor::HandleAdd(HloInstruction* add) {
       ASSIGN_OR_RETURN(HloInstruction * new_update,
                        MakeConcatHlo({lhs_scatter_update, rhs_scatter_update},
                                      *update_concat_dimension));
-      return ReplaceWithNewInstruction(
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           add, HloInstruction::CreateScatter(
                    add->shape(), new_operand, new_index, new_update,
-                   lhs->to_apply(), lhs_dnums, false, false));
+                   lhs->to_apply(), lhs_dnums, false, false)));
+      LogAppliedRule("add/scatter_plus_scatter_concat");
+      return absl::OkStatus();
     }
     ASSIGN_OR_RETURN(HloInstruction * new_operand,
                      MakeBinaryHlo(HloOpcode::kAdd, lhs_scatter_operand,
                                    rhs_scatter_operand));
     RETURN_IF_ERROR(rhs->ReplaceOperandWith(0, new_operand));
     RETURN_IF_ERROR(lhs->ReplaceOperandWith(0, rhs));
-    return ReplaceInstruction(add, lhs);
+    RETURN_IF_ERROR(ReplaceInstruction(add, lhs));
+    LogAppliedRule("add/scatter_plus_scatter_nested");
+    return absl::OkStatus();
   } else if (rhs_scatter) {
     ASSIGN_OR_RETURN(HloInstruction * new_operand,
                      MakeBinaryHlo(HloOpcode::kAdd, lhs, rhs_scatter_operand));
     RETURN_IF_ERROR(rhs->ReplaceOperandWith(0, new_operand));
-    return ReplaceInstruction(add, rhs);
+    RETURN_IF_ERROR(ReplaceInstruction(add, rhs));
+    LogAppliedRule("add/add_scatter");
+    return absl::OkStatus();
   } else if (lhs_scatter) {
     ASSIGN_OR_RETURN(HloInstruction * new_operand,
                      MakeBinaryHlo(HloOpcode::kAdd, lhs_scatter_operand, rhs));
     RETURN_IF_ERROR(lhs->ReplaceOperandWith(0, new_operand));
-    return ReplaceInstruction(add, lhs);
+    RETURN_IF_ERROR(ReplaceInstruction(add, lhs));
+    LogAppliedRule("add/add_scatter");
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
