@@ -6269,12 +6269,16 @@ absl::Status AlgebraicSimplifierVisitor::HandleReal(HloInstruction* real) {
 absl::Status AlgebraicSimplifierVisitor::HandleImag(HloInstruction* imag) {
   HloInstruction* op;
   if (Match(imag, m::Imag(m::Complex(m::Op(), m::Op(&op))))) {
-    return ReplaceInstruction(imag, op);
+    RETURN_IF_ERROR(ReplaceInstruction(imag, op));
+    LogAppliedRule("imag/imag_of_complex");
+    return absl::OkStatus();
   }
   // imag(x) -> 0 if x is not complex.
   if (!ShapeUtil::ElementIsComplex(imag->operand(0)->shape())) {
-    return ReplaceInstruction(imag,
-                              BroadcastZeros(computation_, imag->shape()));
+    RETURN_IF_ERROR(
+        ReplaceInstruction(imag, BroadcastZeros(computation_, imag->shape())));
+    LogAppliedRule("imag/non_complex_zero");
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
