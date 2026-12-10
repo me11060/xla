@@ -4589,7 +4589,9 @@ GatherOfPadInfo CheckPaddedDimsForGatherOfPad(
 absl::Status AlgebraicSimplifierVisitor::HandleGather(HloInstruction* gather) {
   const Shape& operand_shape = gather->operand(0)->shape();
   if (ShapeUtil::IsZeroElementArray(operand_shape)) {
-    return ReplaceInstruction(gather, MakeScalarLike(gather, 0));
+    RETURN_IF_ERROR(ReplaceInstruction(gather, MakeScalarLike(gather, 0)));
+    LogAppliedRule("gather/zero_size");
+    return absl::OkStatus();
   }
 
   // Gathering from a scalar operand is simply a broadcast of that scalar
@@ -4603,7 +4605,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleGather(HloInstruction* gather) {
     }
     HloInstruction* new_gather =
         MakeBroadcastHlo(new_operand, {}, gather->shape());
-    return ReplaceInstruction(gather, new_gather);
+    RETURN_IF_ERROR(ReplaceInstruction(gather, new_gather));
+    LogAppliedRule("gather/effective_scalar");
+    return absl::OkStatus();
   }
   // If the operand of a gather is very small, it is easier to fuse a
   // sequence of selects.
@@ -4638,7 +4642,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleGather(HloInstruction* gather) {
           HloInstruction::CreateTernary(gather->shape(), HloOpcode::kSelect,
                                         index_mask, get_value(i), result));
     }
-    return ReplaceInstruction(gather, result);
+    RETURN_IF_ERROR(ReplaceInstruction(gather, result));
+    LogAppliedRule("gather/small_gather_to_select");
+    return absl::OkStatus();
   }
 
   const hlo_sharding_util::GatherScatterDims operand_passthrough_dims =
@@ -4713,7 +4719,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleGather(HloInstruction* gather) {
       }
       result = gather->AddInstruction(HloInstruction::CreatePad(
           gather->shape(), result, pad->mutable_operand(1), pad_config));
-      return ReplaceInstruction(gather, result);
+      RETURN_IF_ERROR(ReplaceInstruction(gather, result));
+      LogAppliedRule("gather/gather_of_pad");
+      return absl::OkStatus();
     }
   }
 
@@ -4805,7 +4813,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleGather(HloInstruction* gather) {
         }
         result = gather->AddInstruction(HloInstruction::CreatePad(
             gather->shape(), result, pad->mutable_operand(1), pad_config));
-        return ReplaceInstruction(gather, result);
+        RETURN_IF_ERROR(ReplaceInstruction(gather, result));
+        LogAppliedRule("gather/gather_of_reshape_pad");
+        return absl::OkStatus();
       }
     }
   }
