@@ -5173,21 +5173,26 @@ absl::Status AlgebraicSimplifierVisitor::TryToReorderConvAddMultiply(
           bias->shape(), HloOpcode::kMultiply, bias, broadcast));
   std::unique_ptr<HloInstruction> new_add =
       add->CloneWithNewOperands(add->shape(), {new_conv, bias_multiply});
-  return ReplaceWithNewInstruction(multiply, std::move(new_add));
+  RETURN_IF_ERROR(ReplaceWithNewInstruction(multiply, std::move(new_add)));
+  LogAppliedRule("multiply/reorder_conv_add_multiply");
+  return absl::OkStatus();
 }
 
 absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
     HloInstruction* multiply) {
   HloInstruction *lhs, *rhs;
   CHECK(Match(multiply, m::Multiply(m::Op(&lhs), m::Op(&rhs))));
+  const int64_t r = Rank(multiply);
   // LHS*1 => LHS
   VLOG(10) << "trying transform [LHS*1 => LHS]: " << multiply->ToString();
   if (IsAll(rhs, 1) && ReplaceInstructionIfCompatible(multiply, lhs)) {
+    LogAppliedRule("multiply/rule01", {r});
     return absl::OkStatus();
   }
   // 1*RHS => RHS
   VLOG(10) << "trying transform [1*RHS => RHS]: " << multiply->ToString();
   if (IsAll(lhs, 1) && ReplaceInstructionIfCompatible(multiply, rhs)) {
+    LogAppliedRule("multiply/rule02", {r});
     return absl::OkStatus();
   }
 
@@ -5196,6 +5201,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
       (options_.enable_fast_math() ||
        primitive_util::IsIntegralType(multiply->shape().element_type())) &&
       ReplaceInstructionIfCompatible(multiply, lhs)) {
+    LogAppliedRule("multiply/rule03", {r});
     return absl::OkStatus();
   }
   // LHS*0 => 0
@@ -5203,6 +5209,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
       (options_.enable_fast_math() ||
        primitive_util::IsIntegralType(multiply->shape().element_type())) &&
       ReplaceInstructionIfCompatible(multiply, rhs)) {
+    LogAppliedRule("multiply/rule04", {r});
     return absl::OkStatus();
   }
 
@@ -5214,6 +5221,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
       RETURN_IF_ERROR(multiply->ReplaceOperandWith(0, a));
       RETURN_IF_ERROR(multiply->ReplaceOperandWith(1, b));
       MarkAsChanged();
+      LogAppliedRule("multiply/rule05", {r});
       return absl::OkStatus();
     }
   }
@@ -5225,6 +5233,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
       RETURN_IF_ERROR(multiply->ReplaceOperandWith(0, abs_operand));
       RETURN_IF_ERROR(multiply->ReplaceOperandWith(1, abs_operand));
       MarkAsChanged();
+      LogAppliedRule("multiply/rule06", {r});
       return absl::OkStatus();
     }
   }
@@ -5240,10 +5249,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
                           .WithShape(m::Shape().WithElementType(PRED)))))) {
       HloInstruction* zero_like_multiply =
           BroadcastZeros(computation_, multiply->shape());
-      return ReplaceWithNewInstruction(
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           multiply, HloInstruction::CreateTernary(
                         multiply->shape(), HloOpcode::kSelect, convert_operand,
-                        operand, zero_like_multiply));
+                        operand, zero_like_multiply)));
+      LogAppliedRule("multiply/rule07", {r});
+      return absl::OkStatus();
     }
   }
 
@@ -5264,12 +5275,14 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
                 multiply->shape(), product_of_constants, {}));
       }
 
-      return ReplaceWithNewInstruction(
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           multiply, HloInstruction::CreateBinary(
                         multiply->shape(), HloOpcode::kMultiply,
                         multiply->AddInstruction(HloInstruction::CreateBinary(
                             multiply->shape(), HloOpcode::kMultiply, a, b)),
-                        product_of_constants));
+                        product_of_constants)));
+      LogAppliedRule("multiply/rule08", {r});
+      return absl::OkStatus();
     }
   }
 
@@ -5289,10 +5302,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
                 multiply->shape(), product_of_constants, {}));
       }
 
-      return ReplaceWithNewInstruction(
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           multiply,
           HloInstruction::CreateBinary(multiply->shape(), HloOpcode::kMultiply,
-                                       a, product_of_constants));
+                                       a, product_of_constants)));
+      LogAppliedRule("multiply/rule09", {r});
+      return absl::OkStatus();
     }
   }
 
@@ -5314,6 +5329,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
           Match(op, m::Broadcast(m::NonConstant()))) {
         auto dims = op->dimensions();
         b = op->mutable_operand(0);
+        const int64_t r1 = Rank(b);
+        const int64_t r2 = r - r1;
         if (!ShapeUtil::IsScalar(b->shape())) {
           constant = multiply->AddInstruction(
               HloInstruction::CreateBroadcast(b->shape(), constant, {}));
@@ -5322,12 +5339,14 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
         auto new_mul = multiply->AddInstruction(HloInstruction::CreateBinary(
             b->shape(), HloOpcode::kMultiply, b, constant));
 
-        return ReplaceWithNewInstruction(
+        RETURN_IF_ERROR(ReplaceWithNewInstruction(
             multiply,
             HloInstruction::CreateBinary(
                 multiply->shape(), HloOpcode::kMultiply, a,
                 multiply->AddInstruction(HloInstruction::CreateBroadcast(
-                    multiply->shape(), new_mul, dims))));
+                    multiply->shape(), new_mul, dims)))));
+        LogAppliedRule("multiply/rule10", {r1, r2});
+        return absl::OkStatus();
       }
     }
   }
@@ -5349,10 +5368,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
           multiply->AddInstruction(HloInstruction::CreateBroadcast(
               multiply->shape(), product_of_constants, {}));
     }
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         multiply,
         HloInstruction::CreateBinary(multiply->shape(), HloOpcode::kMultiply, a,
-                                     product_of_constants));
+                                     product_of_constants)));
+    LogAppliedRule("multiply/rule09", {r});
+    return absl::OkStatus();
   }
 
   VLOG(10) << "trying to transform exp(LHS) * exp(RHS) => exp(LHS+RHS) "
@@ -5360,9 +5381,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
   if (Match(multiply, m::Multiply(m::Exp(m::Op(&lhs)), m::Exp(m::Op(&rhs))))) {
     auto add = multiply->AddInstruction(HloInstruction::CreateBinary(
         multiply->shape(), HloOpcode::kAdd, lhs, rhs));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         multiply,
-        HloInstruction::CreateUnary(multiply->shape(), HloOpcode::kExp, add));
+        HloInstruction::CreateUnary(multiply->shape(), HloOpcode::kExp, add)));
+    LogAppliedRule("multiply/exp_mul_exp");
+    return absl::OkStatus();
   }
 
   VLOG(10) << "trying transform [sqrt(x) * sqrt(x) => x], for x >= 0 "
@@ -5374,7 +5397,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
               m::Sqrt(m::Op().WithPredicate(sqrt_x.capture_or_verify_fn())),
               m::Sqrt(m::Op().WithPredicate(sqrt_x.capture_or_verify_fn())))) &&
       IsNonNegative(sqrt_x.instr(), options_)) {
-    return ReplaceInstruction(multiply, sqrt_x.instr());
+    RETURN_IF_ERROR(ReplaceInstruction(multiply, sqrt_x.instr()));
+    LogAppliedRule("multiply/rule11", {r});
+    return absl::OkStatus();
   }
 
   VLOG(10) << "trying transform [rsqrt(x) * rsqrt(x) => 1/x], for x >= 0 "
@@ -5386,10 +5411,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
                 m::Rsqrt(
                     m::Op().WithPredicate(rsqrt_x.capture_or_verify_fn())))) &&
       IsNonNegative(rsqrt_x.instr(), options_)) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         multiply, HloInstruction::CreateBinary(
                       multiply->shape(), HloOpcode::kDivide,
-                      MakeScalarLike(rsqrt_x.instr(), 1), rsqrt_x.instr()));
+                      MakeScalarLike(rsqrt_x.instr(), 1), rsqrt_x.instr())));
+    LogAppliedRule("multiply/rule12", {r});
+    return absl::OkStatus();
   }
 
   return TryToReorderConvAddMultiply(multiply);
