@@ -7051,15 +7051,21 @@ absl::StatusOr<bool> AlgebraicSimplifierVisitor::TryHoistTransposeOfReshape(
           inner_reshape->mutable_operand(0)));
   simplifier_->UpdateLayout(new_inner_reshape->mutable_shape());
 
+  const int64_t r1 =
+      std::max<int64_t>(0, static_cast<int64_t>(chunks->size()) - 1);
+  const int64_t r2 = Rank(inner_reshape) - r1;
   RETURN_IF_ERROR(ReplaceWithNewInstruction(
       reshape, HloInstruction::CreateTranspose(
                    reshape->shape(), new_inner_reshape, new_transpose_dims)));
+  LogAppliedRule("reshape/rule05", {r1, r2});
   return true;
 }
 
 absl::Status AlgebraicSimplifierVisitor::HandleReshape(
     HloInstruction* reshape) {
   auto operand = reshape->mutable_operand(0);
+  const int64_t op_rank = Rank(operand);
+  const int64_t res_rank = Rank(reshape);
 
   // Reshape directly to empty constant if the shape contains zero-element
   // dimension.
@@ -7073,30 +7079,39 @@ absl::Status AlgebraicSimplifierVisitor::HandleReshape(
     auto empty_constant = simplifier_->CreateConstantWithLayoutUpdated(
         Literal::CreateFromShape(reshaped_shape));
 
-    return ReplaceWithNewInstruction(reshape, std::move(empty_constant),
-                                     /*preserve_sharding=*/false,
-                                     /*relay_control_dependency=*/true);
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(reshape, std::move(empty_constant),
+                                              /*preserve_sharding=*/false,
+                                              /*relay_control_dependency=*/true));
+    LogAppliedRule("reshape/rule01", {op_rank, res_rank});
+    return absl::OkStatus();
   }
 
   // Delete no-op reshapes, i.e. where shape = operand shape.
   if (SameShape(reshape, operand)) {
     VLOG(3) << "deleting no-op reshape";
-    return ReplaceInstruction(reshape, operand,
-                              /*preserve_frontend_attributes=*/false);
+    RETURN_IF_ERROR(ReplaceInstruction(reshape, operand,
+                                       /*preserve_frontend_attributes=*/false));
+    LogAppliedRule("reshape/rule02", {res_rank});
+    return absl::OkStatus();
   }
 
   // Merge reshapes.
   if (HloOpcode::kReshape == operand->opcode()) {
-    return ReplaceWithNewInstruction(
+    const int64_t r1 = Rank(operand->operand(0));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         reshape,
         HloInstruction::CreateReshape(reshape->shape(),
                                       operand->mutable_operand(0)),
-        /*preserve_sharding=*/false, /*relay_control_dependency=*/true);
+        /*preserve_sharding=*/false, /*relay_control_dependency=*/true));
+    LogAppliedRule("reshape/rule03", {r1, op_rank, res_rank});
+    return absl::OkStatus();
   }
 
   if (operand->opcode() == HloOpcode::kRng && operand->user_count() == 1) {
     *operand->mutable_shape() = reshape->shape();
-    return ReplaceInstruction(reshape, operand);
+    RETURN_IF_ERROR(ReplaceInstruction(reshape, operand));
+    LogAppliedRule("reshape/rule04", {op_rank, res_rank});
+    return absl::OkStatus();
   }
 
   ASSIGN_OR_RETURN(bool reshape_transpose_chain_removed,
@@ -7222,7 +7237,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleReshape(
             if (copy_after != nullptr) {
               VLOG(5) << "Copy-after: " << copy_after->ToString();
             }
-            return ReplaceInstruction(reshape, new_copy);
+            const int64_t r1 = Rank(copy_before);
+            RETURN_IF_ERROR(ReplaceInstruction(reshape, new_copy));
+            LogAppliedRule("reshape/rule06", {r1, res_rank});
+            return absl::OkStatus();
           }
         }
       }
@@ -7235,12 +7253,15 @@ absl::Status AlgebraicSimplifierVisitor::HandleReshape(
     auto opt_dims =
         ReshapeLeavesDimensionsUnmodified(reshape, operand->dimensions());
     if (opt_dims.has_value()) {
-      return ReplaceWithNewInstruction(
+      const int64_t r1 = Rank(operand->operand(0));
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           reshape,
           HloInstruction::CreateBroadcast(
               reshape->shape(), reshape->mutable_operand(0)->mutable_operand(0),
               *opt_dims),
-          /*preserve_sharding=*/false, /*relay_control_dependency=*/true);
+          /*preserve_sharding=*/false, /*relay_control_dependency=*/true));
+      LogAppliedRule("reshape/rule07", {r1, op_rank - r1, res_rank - r1});
+      return absl::OkStatus();
     }
   }
 
@@ -7264,6 +7285,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReshape(
           return dim_pair.first == iota->iota_dimension() + 1;
         });
     if (iota_dim != common_factors.end() && next_dim != common_factors.end()) {
+      const int64_t num_iotas = (iota_dim + 1)->second - iota_dim->second;
       int64_t multiplier = 1;
       HloInstruction* new_reshape = nullptr;
 
@@ -7282,7 +7304,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleReshape(
         }
         multiplier *= reshape->shape().dimensions(dim);
       }
-      return ReplaceInstruction(reshape, new_reshape);
+      RETURN_IF_ERROR(ReplaceInstruction(reshape, new_reshape));
+      if (num_iotas == 1) {
+        LogAppliedRule("reshape/rule08", {op_rank - 1, res_rank - 1});
+      } else {
+        LogAppliedRule("reshape/rule09", {res_rank});
+      }
+      return absl::OkStatus();
     }
   }
 
@@ -7304,6 +7332,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleReshape(
                   .WithOperand(1, m::Op(&slice))) &&
         dus->user_count() == 1 && !dus->has_sharding() &&
         !dus->operand(0)->has_sharding()) {
+      const int64_t dus_rank = Rank(dus);
+      const bool only_inserts = trivial_reshape->deleted_dimensions.empty();
+      const int64_t inserted =
+          static_cast<int64_t>(trivial_reshape->inserted_dimensions.size());
       auto new_operand = reshape->AddInstruction(HloInstruction::CreateReshape(
           reshape->shape(), dus->mutable_operand(0)));
       std::vector<int64_t> new_slice_shape;
@@ -7332,9 +7364,16 @@ absl::Status AlgebraicSimplifierVisitor::HandleReshape(
       new_dus_operands[1] = new_slice;
       auto new_dus =
           dus->CloneWithNewOperands(reshape->shape(), new_dus_operands);
-      return ReplaceWithNewInstruction(reshape, std::move(new_dus),
-                                       /*preserve_sharding=*/false,
-                                       /*relay_control_dependency=*/true);
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
+          reshape, std::move(new_dus),
+          /*preserve_sharding=*/false,
+          /*relay_control_dependency=*/true));
+      if (only_inserts) {
+        LogAppliedRule("reshape/rule10", {dus_rank, inserted});
+      } else {
+        LogAppliedRule("reshape/reshape_dus_delete_dims");
+      }
+      return absl::OkStatus();
     }
   }
 
@@ -7342,6 +7381,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReshape(
   if (HloInstruction* bitcast_operand =
           BitcastingOperandOfReshapeOrCopyChain(reshape, options_)) {
     ReplaceWithBitcast(reshape, bitcast_operand);
+    LogAppliedRule("reshape/to_bitcast");
   }
   return absl::OkStatus();
 }
