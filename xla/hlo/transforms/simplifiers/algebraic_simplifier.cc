@@ -5450,6 +5450,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleNot(
 absl::Status AlgebraicSimplifierVisitor::HandleOr(HloInstruction* logical_or) {
   HloInstruction *lhs, *rhs;
   CHECK(Match(logical_or, m::Or(m::Op(&lhs), m::Op(&rhs))));
+  const int64_t r = Rank(logical_or);
+  const bool is_pred =
+      ShapeUtil::HasPrimitiveType(logical_or->shape(), xla::PRED);
 
   // Simplify logical or
   if (ShapeUtil::HasPrimitiveType(lhs->shape(), xla::PRED) &&
@@ -5458,12 +5461,14 @@ absl::Status AlgebraicSimplifierVisitor::HandleOr(HloInstruction* logical_or) {
     VLOG(10) << "trying transform [A || True => True]: "
              << logical_or->ToString();
     if (IsAll(rhs, 1) && ReplaceInstructionIfCompatible(logical_or, rhs)) {
+      LogAppliedRule("or/rule01", {r});
       return absl::OkStatus();
     }
     // True || A => True
     VLOG(10) << "trying transform [True || A => True]: "
              << logical_or->ToString();
     if (IsAll(lhs, 1) && ReplaceInstructionIfCompatible(logical_or, lhs)) {
+      LogAppliedRule("or/rule02", {r});
       return absl::OkStatus();
     }
   }
@@ -5471,12 +5476,14 @@ absl::Status AlgebraicSimplifierVisitor::HandleOr(HloInstruction* logical_or) {
   // A || False => A and A | 0 => A
   VLOG(10) << "trying transform [A || False => A]: " << logical_or->ToString();
   if (IsAll(rhs, 0) && ReplaceInstructionIfCompatible(logical_or, lhs)) {
+    LogAppliedRule(is_pred ? "or/rule03" : "or/rule04", {r});
     return absl::OkStatus();
   }
 
   // False || A => A and 0 | A => A
   VLOG(10) << "trying transform [False || A => A]: " << logical_or->ToString();
   if (IsAll(lhs, 0) && ReplaceInstructionIfCompatible(logical_or, rhs)) {
+    LogAppliedRule(is_pred ? "or/rule05" : "or/rule06", {r});
     return absl::OkStatus();
   }
 
