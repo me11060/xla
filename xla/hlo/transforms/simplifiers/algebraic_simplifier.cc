@@ -5630,6 +5630,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleOptimizationBarrier(
     CHECK_EQ(use->opcode(), HloOpcode::kGetTupleElement);
     use->set_tuple_index(index_map[use->tuple_index()]);
   }
+  LogAppliedRule("optimization_barrier/prune_unused_tuple_elements");
   return absl::OkStatus();
 }
 
