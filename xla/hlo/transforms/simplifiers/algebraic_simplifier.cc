@@ -102,7 +102,7 @@ void LogAppliedRule(absl::string_view rule_id,
     absl::StrAppend(&ranks_str, ranks[i]);
   }
   absl::StrAppend(&ranks_str, "]");
-  LOG(INFO) << "[ALGSIMP_RULE] rule=" << rule_id << " ranks=" << ranks_str;
+  LOG(INFO) << "[ALGSIMP_RULE] verify=" << rule_id << " ranks=" << ranks_str;
 }
 
 void LogAppliedRule(absl::string_view rule_id) {
