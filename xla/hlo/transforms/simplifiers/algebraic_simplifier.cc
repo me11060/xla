@@ -6289,7 +6289,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleIota(
   // zero.
   auto* iota = Cast<HloIotaInstruction>(instruction);
   if (iota->shape().dimensions(iota->iota_dimension()) <= 1) {
-    return ReplaceInstruction(iota, MakeScalarLike(iota, 0));
+    const int64_t r = Rank(iota);
+    RETURN_IF_ERROR(ReplaceInstruction(iota, MakeScalarLike(iota, 0)));
+    LogAppliedRule("iota/rule01", {r});
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
