@@ -10036,19 +10036,23 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
 }
 
 absl::Status AlgebraicSimplifierVisitor::HandleSelect(HloInstruction* select) {
+  const int64_t r = Rank(select);
   // select(x, y, y) -> y.
   if (select->operand(1) == select->operand(2) &&
       ReplaceInstructionIfCompatible(select, select->mutable_operand(1))) {
+    LogAppliedRule("select/rule01", {r});
     return absl::OkStatus();
   }
   // select(true, x, y) -> x.
   if (IsAll(select->operand(0), true) &&
       ReplaceInstructionIfCompatible(select, select->mutable_operand(1))) {
+    LogAppliedRule("select/rule02", {r});
     return absl::OkStatus();
   }
   // select(false, x, y) -> y.
   if (IsAll(select->operand(0), false) &&
       ReplaceInstructionIfCompatible(select, select->mutable_operand(2))) {
+    LogAppliedRule("select/rule03", {r});
     return absl::OkStatus();
   }
   // select(not(pred), a, b) -> select(pred, b, a)
@@ -10056,23 +10060,29 @@ absl::Status AlgebraicSimplifierVisitor::HandleSelect(HloInstruction* select) {
     auto pred_operand = select->mutable_operand(0)->mutable_operand(0);
     auto on_true = select->mutable_operand(1);
     auto on_false = select->mutable_operand(2);
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         select,
         HloInstruction::CreateTernary(select->shape(), HloOpcode::kSelect,
-                                      pred_operand, on_false, on_true));
+                                      pred_operand, on_false, on_true)));
+    LogAppliedRule("select/rule04", {r});
+    return absl::OkStatus();
   }
   // select(PRED, PRED, PRED)
   if (ShapeUtil::HasPrimitiveType(select->shape(), xla::PRED)) {
     // select(a, true, false) -> a
     if (IsAll(select->operand(1), true) && IsAll(select->operand(2), false)) {
-      return ReplaceInstruction(select, select->mutable_operand(0));
+      RETURN_IF_ERROR(ReplaceInstruction(select, select->mutable_operand(0)));
+      LogAppliedRule("select/rule05", {r});
+      return absl::OkStatus();
     }
     // select(a, false, true) -> not(a)
     if (IsAll(select->operand(1), false) && IsAll(select->operand(2), true)) {
-      return ReplaceWithNewInstruction(
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           select, HloInstruction::CreateUnary(
                       select->mutable_operand(0)->shape(), HloOpcode::kNot,
-                      select->mutable_operand(0)));
+                      select->mutable_operand(0))));
+      LogAppliedRule("select/rule06", {r});
+      return absl::OkStatus();
     }
     // select(compare(a, b, GT/GE), a, b) => or(a, b)
     // select(compare(a, b, LT/LE), a, b) => and(a, b)
@@ -10084,21 +10094,33 @@ absl::Status AlgebraicSimplifierVisitor::HandleSelect(HloInstruction* select) {
       auto cmp_dir = compare->comparison_direction();
       if (cmp_dir == ComparisonDirection::kGt ||
           cmp_dir == ComparisonDirection::kGe) {
-        return ReplaceWithNewInstruction(
+        RETURN_IF_ERROR(ReplaceWithNewInstruction(
             select, HloInstruction::CreateBinary(select->shape(),
-                                                 HloOpcode::kOr, lhs, rhs));
+                                                 HloOpcode::kOr, lhs, rhs)));
+        LogAppliedRule(cmp_dir == ComparisonDirection::kGt ? "select/rule07"
+                                                           : "select/rule08",
+                       {r});
+        return absl::OkStatus();
       }
       if (cmp_dir == ComparisonDirection::kLt ||
           cmp_dir == ComparisonDirection::kLe) {
-        return ReplaceWithNewInstruction(
+        RETURN_IF_ERROR(ReplaceWithNewInstruction(
             select, HloInstruction::CreateBinary(select->shape(),
-                                                 HloOpcode::kAnd, lhs, rhs));
+                                                 HloOpcode::kAnd, lhs, rhs)));
+        LogAppliedRule(cmp_dir == ComparisonDirection::kLt ? "select/rule09"
+                                                           : "select/rule10",
+                       {r});
+        return absl::OkStatus();
       }
       if (cmp_dir == ComparisonDirection::kEq) {
-        return ReplaceInstruction(select, rhs);
+        RETURN_IF_ERROR(ReplaceInstruction(select, rhs));
+        LogAppliedRule("select/rule11", {r});
+        return absl::OkStatus();
       }
       if (cmp_dir == ComparisonDirection::kNe) {
-        return ReplaceInstruction(select, lhs);
+        RETURN_IF_ERROR(ReplaceInstruction(select, lhs));
+        LogAppliedRule("select/rule12", {r});
+        return absl::OkStatus();
       }
     }
   }
@@ -10143,7 +10165,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleSelect(HloInstruction* select) {
     std::unique_ptr<HloInstruction> new_xs =
         HloInstruction::CreateDynamicUpdateSlice(select->shape(), xs, new_x2,
                                                  i);
-    return ReplaceWithNewInstruction(select, std::move(new_xs));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(select, std::move(new_xs)));
+    LogAppliedRule(match_slice_left ? "select/rule13" : "select/rule14", {r});
+    return absl::OkStatus();
   }
 
   return absl::OkStatus();
