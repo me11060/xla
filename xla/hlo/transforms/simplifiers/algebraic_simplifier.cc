@@ -5756,6 +5756,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleBroadcast(
     HloInstruction* broadcast) {
   HloInstruction* operand;
   CHECK(Match(broadcast, m::Broadcast(m::Op(&operand))));
+  const int64_t bcast_rank = Rank(broadcast);
+  const int64_t op_rank = Rank(operand);
   auto dims = *broadcast->mutable_dimensions();
   // A degenerate broadcast of a reshape that does not change the number of
   // elements can be replaced by a reshape.
@@ -5764,8 +5766,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleBroadcast(
           ShapeUtil::ElementsIn(operand->shape())) {
     VLOG(10) << "transform broadcast(X) -> reshape(X) where "
                 "n(broadcast(X)) == n(X)";
-    return ReplaceWithNewInstruction(
-        broadcast, HloInstruction::CreateReshape(broadcast->shape(), operand));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
+        broadcast, HloInstruction::CreateReshape(broadcast->shape(), operand)));
+    LogAppliedRule("broadcast/rule01", {op_rank, bcast_rank - op_rank});
+    return absl::OkStatus();
   }
 
   // A broadcast that has the same input and output rank can be converted into a
@@ -5774,10 +5778,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleBroadcast(
           operand->shape().dimensions().size() &&
       ShapeUtil::ElementsIn(broadcast->shape()) ==
           ShapeUtil::ElementsIn(operand->shape())) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         broadcast, HloInstruction::CreateTranspose(
                        broadcast->shape(), operand,
-                       InversePermutation(broadcast->dimensions())));
+                       InversePermutation(broadcast->dimensions()))));
+    LogAppliedRule("broadcast/rule02", {bcast_rank});
+    return absl::OkStatus();
   }
 
   // A broadcast of a reshape which merely inserts 1-sized dimensions can
@@ -5787,6 +5793,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleBroadcast(
         operand->ReshapeMerelyInsertsOrDeletes1SizedDimensions();
     if (reshape_degenerate.has_value() &&
         reshape_degenerate->deleted_dimensions.empty()) {
+      const int64_t r1 = Rank(operand->operand(0));
+      const int64_t r2 =
+          static_cast<int64_t>(reshape_degenerate->inserted_dimensions.size());
+      const int64_t r3 = bcast_rank - op_rank;
       absl::c_reverse(reshape_degenerate->inserted_dimensions);
       for (auto inserted_index : reshape_degenerate->inserted_dimensions) {
         dims.erase(dims.begin() + inserted_index);
@@ -5804,10 +5814,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleBroadcast(
                 return builder.AddInstruction(
                     xla::HloInstruction::CreateReshape(old_shape, param));
               });
-      return ReplaceWithNewInstruction(
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           broadcast,
           HloInstruction::CreateBroadcast(broadcast->shape(),
-                                          operand->mutable_operand(0), dims));
+                                          operand->mutable_operand(0), dims)));
+      LogAppliedRule("broadcast/rule03", {r1, r2, r3});
+      return absl::OkStatus();
     }
   }
 
@@ -5834,6 +5846,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleBroadcast(
           OutputIsSubsetOfOperandElements(user, broadcast)) {
         VLOG(10) << "transform permuting/subset of a scalar broadcast into "
                  << "a single broadcast";
+        const HloOpcode user_op = user->opcode();
+        const int64_t user_rank = Rank(user);
         HloInstruction* new_broadcast =
             user->AddInstruction(HloInstruction::CreateBroadcast(
                 ShapeUtil::MakeStaticShape(user->shape()), operand, {}));
@@ -5841,7 +5855,28 @@ absl::Status AlgebraicSimplifierVisitor::HandleBroadcast(
         // HloComputation::ReplaceWithNewInstruction because we are replacing an
         // instruction other than the visited instruction.
         MarkAsChanged();
-        return user->ReplaceAllUsesWith(new_broadcast);
+        RETURN_IF_ERROR(user->ReplaceAllUsesWith(new_broadcast));
+        switch (user_op) {
+          case HloOpcode::kReshape:
+            LogAppliedRule("broadcast/rule07", {bcast_rank, user_rank});
+            break;
+          case HloOpcode::kTranspose:
+            LogAppliedRule("broadcast/rule08", {bcast_rank});
+            break;
+          case HloOpcode::kReverse:
+            LogAppliedRule("broadcast/rule09", {bcast_rank});
+            break;
+          case HloOpcode::kSlice:
+            LogAppliedRule("broadcast/rule10", {bcast_rank});
+            break;
+          case HloOpcode::kDynamicSlice:
+            LogAppliedRule("broadcast/rule11", {bcast_rank});
+            break;
+          default:
+            LogAppliedRule("broadcast/scalar_broadcast_user");
+            break;
+        }
+        return absl::OkStatus();
       }
     }
     return absl::OkStatus();
@@ -5849,24 +5884,31 @@ absl::Status AlgebraicSimplifierVisitor::HandleBroadcast(
 
   // broadcast(iota) -> iota.
   if (operand->opcode() == HloOpcode::kIota) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         broadcast,
         HloInstruction::CreateIota(
             broadcast->shape(),
-            dims[Cast<HloIotaInstruction>(operand)->iota_dimension()]));
+            dims[Cast<HloIotaInstruction>(operand)->iota_dimension()])));
+    LogAppliedRule("broadcast/rule12", {op_rank, bcast_rank - op_rank});
+    return absl::OkStatus();
   }
 
   // Merge two consecutive broadcasts into a single one.
   if (operand->opcode() == HloOpcode::kBroadcast) {
+    const int64_t r1 = Rank(operand->operand(0));
+    const int64_t r2 = op_rank - r1;
+    const int64_t r3 = bcast_rank - op_rank;
     std::vector<int64_t> new_dimensions;
     new_dimensions.reserve(operand->dimensions().size());
     for (auto dim : operand->dimensions()) {
       new_dimensions.push_back(dims[dim]);
     }
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         broadcast,
         HloInstruction::CreateBroadcast(
-            broadcast->shape(), operand->mutable_operand(0), new_dimensions));
+            broadcast->shape(), operand->mutable_operand(0), new_dimensions)));
+    LogAppliedRule("broadcast/rule13", {r1, r2, r3});
+    return absl::OkStatus();
   }
   if (options_.is_layout_sensitive()) {
     return absl::OkStatus();
@@ -5875,6 +5917,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleBroadcast(
       ShapeUtil::HasDegenerateDimensions(operand->shape())) {
     auto new_operand = operand->AddInstruction(HloInstruction::CreateReshape(
         ShapeUtil::DropDegenerateDimensions(operand->shape()), operand));
+    const int64_t r1 = Rank(new_operand);
+    const int64_t r2 = op_rank - r1;
+    const int64_t r3 = bcast_rank - op_rank;
     std::vector<int64_t> new_dims;
     new_dims.reserve(new_operand->shape().dimensions().size());
     for (int64_t i = 0; i < operand->shape().dimensions().size(); ++i) {
@@ -5882,9 +5927,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleBroadcast(
         new_dims.push_back(dims[i]);
       }
     }
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         broadcast, HloInstruction::CreateBroadcast(broadcast->shape(),
-                                                   new_operand, new_dims));
+                                                   new_operand, new_dims)));
+    LogAppliedRule("broadcast/rule14", {r1, r2, r3});
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
@@ -6516,8 +6563,20 @@ AlgebraicSimplifierVisitor::TryToSinkBroadcastAfterElementwiseOps(
     HloInstruction* new_broadcast =
         broadcast->AddInstruction(HloInstruction::CreateBroadcast(
             user->shape(), new_user, broadcast->dimensions()));
+    const int64_t op_count = user->operand_count();
+    const int64_t r1 = Rank(operand);
+    const int64_t r2 = Rank(broadcast) - r1;
     VLOG(4) << "  new broadcast: " << new_broadcast->ToString();
     RETURN_IF_ERROR(user->ReplaceAllUsesWith(new_broadcast));
+    if (op_count == 1) {
+      LogAppliedRule("broadcast/rule04", {r1, r2});
+    } else if (op_count == 2) {
+      LogAppliedRule("broadcast/rule05", {r1, r2});
+    } else if (op_count == 3) {
+      LogAppliedRule("broadcast/rule06", {r1, r2});
+    } else {
+      LogAppliedRule("broadcast/sink_elementwise");
+    }
     changed = true;
   }
   return changed;
