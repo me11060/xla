@@ -5012,10 +5012,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleMinimum(
     HloInstruction* minimum) {
   HloInstruction *lhs, *rhs;
   CHECK(Match(minimum, m::Minimum(m::Op(&lhs), m::Op(&rhs))));
+  const int64_t r = Rank(minimum);
 
   // min(x, x) -> x
   if (lhs == rhs) {
-    return ReplaceInstruction(minimum, lhs);
+    RETURN_IF_ERROR(ReplaceInstruction(minimum, lhs));
+    LogAppliedRule("minimum/rule01", {r});
+    return absl::OkStatus();
   }
 
   // min(x, inf) -> x
@@ -5029,22 +5032,30 @@ absl::Status AlgebraicSimplifierVisitor::HandleMinimum(
     PrimitiveType rhs_ty = rhs->shape().element_type();
     Literal max_val_lhs = LiteralUtil::MaxValue(lhs_ty);
     if (rhs_ty == ty && IsAll(lhs, max_val_lhs)) {
-      return ReplaceInstruction(minimum, rhs);
+      RETURN_IF_ERROR(ReplaceInstruction(minimum, rhs));
+      LogAppliedRule("minimum/rule02", {r});
+      return absl::OkStatus();
     }
     Literal max_val_rhs = LiteralUtil::MaxValue(rhs_ty);
     if (lhs_ty == ty && IsAll(rhs, max_val_rhs)) {
-      return ReplaceInstruction(minimum, lhs);
+      RETURN_IF_ERROR(ReplaceInstruction(minimum, lhs));
+      LogAppliedRule("minimum/rule02", {r});
+      return absl::OkStatus();
     }
   }
 
   // min(min(x, y), y) -> min(x, y)
   // min(min(x, y), x) -> min(x, y)
   if (Match(lhs, m::MinimumAnyOrder(m::Op(), m::Op().Is(rhs)))) {
-    return ReplaceInstruction(minimum, lhs);
+    RETURN_IF_ERROR(ReplaceInstruction(minimum, lhs));
+    LogAppliedRule("minimum/rule03", {r});
+    return absl::OkStatus();
   }
   // min(x, min(x, y)) -> min(x, y)
   if (Match(rhs, m::Minimum(m::Op().Is(lhs), m::Op()))) {
-    return ReplaceInstruction(minimum, rhs);
+    RETURN_IF_ERROR(ReplaceInstruction(minimum, rhs));
+    LogAppliedRule("minimum/rule04", {r});
+    return absl::OkStatus();
   }
   // min(y, min(x, y)) -> min(y, x)
   // Note that we cannot simplify to min(x, y) here, as for the case that x and
@@ -5052,6 +5063,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleMinimum(
   if (Match(rhs, m::Minimum(m::Op(), m::Op().Is(lhs)))) {
     RETURN_IF_ERROR(minimum->ReplaceOperandWith(1, rhs->mutable_operand(0)));
     MarkAsChanged();
+    LogAppliedRule("minimum/rule05", {r});
     return absl::OkStatus();
   }
 
@@ -5069,7 +5081,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleMinimum(
                      MinMaxToClamp(clamp_lower_bound_bcast, to_clamp,
                                    clamp_upper_bound_bcast, simplifier_));
     if (clamp) {
-      return ReplaceWithNewInstruction(minimum, std::move(clamp));
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(minimum, std::move(clamp)));
+      LogAppliedRule("minimum/rule06", {r});
+      return absl::OkStatus();
     }
   }
 
