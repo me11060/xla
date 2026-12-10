@@ -10205,11 +10205,15 @@ absl::Status AlgebraicSimplifierVisitor::HandleSort(HloInstruction* sort) {
   if (ShapeUtil::IsZeroElementArray(operand->shape()) ||
       operand->shape().dimensions(dimension_to_sort) <= 1) {
     if (sort->operand_count() == 1) {
-      return ReplaceInstruction(sort, operand);
+      RETURN_IF_ERROR(ReplaceInstruction(sort, operand));
+      LogAppliedRule("sort/trivial_unary");
+      return absl::OkStatus();
     }
     // If it is key/value sort, the output of sort is a tuple.
-    return ReplaceWithNewInstruction(
-        sort, HloInstruction::CreateTuple(sort->operands()));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
+        sort, HloInstruction::CreateTuple(sort->operands())));
+    LogAppliedRule("sort/trivial_tuple");
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
