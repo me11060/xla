@@ -10181,17 +10181,20 @@ absl::Status AlgebraicSimplifierVisitor::HandleScatter(HloInstruction* hlo) {
                        return ShapeUtil::IsZeroElementArray(updates->shape());
                      }) &&
       ReplaceInstructionIfCompatible(scatter, scatter->scatter_operands())) {
+    LogAppliedRule("scatter/zero_size_updates");
     return absl::OkStatus();
   }
   if (scatter->scatter_operand_count() == 1 &&
       ShapeUtil::IsZeroElementArray(scatter->scatter_indices()->shape()) &&
       SameShape(scatter, scatter->scatter_operands()[0]) &&
       SameShape(scatter, scatter->scatter_updates()[0])) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         scatter, HloInstruction::CreateMap(scatter->shape(),
                                            {scatter->scatter_operands()[0],
                                             scatter->scatter_updates()[0]},
-                                           scatter->to_apply()));
+                                           scatter->to_apply())));
+    LogAppliedRule("scatter/to_map");
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
