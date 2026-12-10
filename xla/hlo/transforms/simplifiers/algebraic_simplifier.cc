@@ -8145,11 +8145,15 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
 absl::Status AlgebraicSimplifierVisitor::HandleRsqrt(HloInstruction* rsqrt) {
   VLOG(10) << "trying transform [rsqrt(pow(A, -2)) => A], for A >= 0 "
            << rsqrt->ToString();
+  const int64_t r = Rank(rsqrt);
   HloInstruction* rsqrt_operand = rsqrt->mutable_operand(0);
   if (rsqrt_operand->opcode() == HloOpcode::kPower &&
       IsAll(rsqrt_operand->operand(1), -2) &&
       IsNonNegative(rsqrt_operand->operand(0), options_)) {
-    return ReplaceInstruction(rsqrt, rsqrt_operand->mutable_operand(0));
+    RETURN_IF_ERROR(
+        ReplaceInstruction(rsqrt, rsqrt_operand->mutable_operand(0)));
+    LogAppliedRule("rsqrt/rule01", {r});
+    return absl::OkStatus();
   }
 
   VLOG(10) << "trying transform [rsqrt(1/A)) => sqrt(A)], for A >= 0 "
@@ -8157,9 +8161,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleRsqrt(HloInstruction* rsqrt) {
   if (rsqrt_operand->opcode() == HloOpcode::kDivide &&
       IsAll(rsqrt_operand->operand(0), 1) &&
       IsNonNegative(rsqrt_operand->operand(1), options_)) {
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         rsqrt, HloInstruction::CreateUnary(rsqrt->shape(), HloOpcode::kSqrt,
-                                           rsqrt_operand->mutable_operand(1)));
+                                           rsqrt_operand->mutable_operand(1))));
+    LogAppliedRule("rsqrt/rule02", {r});
+    return absl::OkStatus();
   }
 
   return absl::OkStatus();
