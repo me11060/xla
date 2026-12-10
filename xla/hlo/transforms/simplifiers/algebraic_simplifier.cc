@@ -6200,17 +6200,24 @@ absl::Status AlgebraicSimplifierVisitor::HandleCustomCall(
                   1))) &&
       pad_to_static0 == pad_to_static1 &&
       SameShape(custom_call->shape(), pad_to_static_operand->shape())) {
-    return ReplaceInstruction(custom_call, pad_to_static_operand);
+    RETURN_IF_ERROR(ReplaceInstruction(custom_call, pad_to_static_operand));
+    LogAppliedRule("custom_call/slice_to_dynamic_pad_to_static");
+    return absl::OkStatus();
   }
   if (options_.is_layout_sensitive() &&
       custom_call->IsCustomCall("LayoutConstraint")) {
     if (SameShape(custom_call->shape(), custom_call->operand(0)->shape())) {
-      return ReplaceInstruction(custom_call, custom_call->mutable_operand(0));
+      RETURN_IF_ERROR(
+          ReplaceInstruction(custom_call, custom_call->mutable_operand(0)));
+      LogAppliedRule("custom_call/layout_constraint_noop");
+      return absl::OkStatus();
     }
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         custom_call,
         HloInstruction::CreateUnary(custom_call->shape(), HloOpcode::kCopy,
-                                    custom_call->mutable_operand(0)));
+                                    custom_call->mutable_operand(0))));
+    LogAppliedRule("custom_call/layout_constraint_to_copy");
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
