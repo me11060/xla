@@ -1292,9 +1292,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleAllGather(
   if (all_gather->shape().IsArray() &&
       Match(all_gather->mutable_operand(0),
             m::Broadcast(m::ConstantScalar()))) {
-    return ReplaceWithNewInstruction(
-        all_gather,
-        all_gather->mutable_operand(0)->CloneWithNewShape(all_gather->shape()));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
+        all_gather, all_gather->mutable_operand(0)->CloneWithNewShape(
+                        all_gather->shape())));
+    LogAppliedRule("all_gather/broadcast_constant");
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
