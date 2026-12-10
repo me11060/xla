@@ -1332,13 +1332,18 @@ absl::Status AlgebraicSimplifierVisitor::HandleAllReduceOrReduceScatter(
   }
 
   HloInstruction* constant = operand->mutable_operand(0);
+  const absl::string_view op =
+      collective->opcode() == HloOpcode::kAllReduce ? "all_reduce"
+                                                  : "reduce_scatter";
 
   switch (*reduction_kind) {
     case ReductionKind::MIN:
     case ReductionKind::MAX: {
-      return ReplaceWithNewInstruction(
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           collective,
-          HloInstruction::CreateBroadcast(collective->shape(), constant, {}));
+          HloInstruction::CreateBroadcast(collective->shape(), constant, {})));
+      LogAppliedRule(absl::StrCat(op, "/broadcast_constant_min_max"));
+      return absl::OkStatus();
     }
     case ReductionKind::SUM: {
       ASSIGN_OR_RETURN(auto count_and_size,
@@ -1371,9 +1376,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleAllReduceOrReduceScatter(
       HloInstruction* new_constant = computation_->AddInstruction(
           HloInstruction::CreateConstant(std::move(new_literal)));
 
-      return ReplaceWithNewInstruction(
+      RETURN_IF_ERROR(ReplaceWithNewInstruction(
           collective, HloInstruction::CreateBroadcast(collective->shape(),
-                                                      new_constant, {}));
+                                                      new_constant, {})));
+      LogAppliedRule(absl::StrCat(op, "/broadcast_constant_sum"));
+      return absl::OkStatus();
     }
     default:
       return absl::OkStatus();
