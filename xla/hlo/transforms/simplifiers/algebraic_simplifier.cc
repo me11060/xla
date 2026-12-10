@@ -4329,8 +4329,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleDot(HloInstruction* dot) {
     auto zero =
         dot->AddInstruction(simplifier_->CreateConstantWithLayoutUpdated(
             LiteralUtil::Zero(dot->shape().element_type())));
-    return ReplaceWithNewInstruction(
-        dot, HloInstruction::CreateBroadcast(dot->shape(), zero, {}));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
+        dot, HloInstruction::CreateBroadcast(dot->shape(), zero, {})));
+    LogAppliedRule("dot/zero_size");
+    return absl::OkStatus();
   }
 
   // If there are no contracting dimensions, a dot can be rewritten as
@@ -4339,7 +4341,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleDot(HloInstruction* dot) {
                                   /*has_contracting_dim=*/false) &&
       options_.enable_dot_to_multiply_rewrite() &&
       dnums.lhs_contracting_dimensions_size() == 0) {
-    return RewriteAsMultiplyDotWithZeroLhsContractingDim(dot, lhs, rhs, dnums);
+    RETURN_IF_ERROR(
+        RewriteAsMultiplyDotWithZeroLhsContractingDim(dot, lhs, rhs, dnums));
+    LogAppliedRule("dot/zero_contracting_dim_to_multiply");
+    return absl::OkStatus();
   }
 
   if (dot->user_count() == 1 &&
@@ -4364,8 +4369,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleDot(HloInstruction* dot) {
   if (options_.use_associative_reordering()) {
     ASSIGN_OR_RETURN(RewriteResult result,
                      AssociativeReorderNestedDot(dot_cast, lhs, rhs));
-    if (result == RewriteResult::kRewritten ||
-        result == RewriteResult::kStopRewrites) {
+    if (result == RewriteResult::kRewritten) {
+      LogAppliedRule("dot/associative_reorder_nested_dot");
+      return absl::OkStatus();
+    }
+    if (result == RewriteResult::kStopRewrites) {
       return absl::OkStatus();
     }
   }
@@ -4375,7 +4383,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleDot(HloInstruction* dot) {
                      AssociativeReorderDotOperator(dot_cast));
     if (dot_operator_reordered) {
       VLOG(10) << "Reordering dot operand to its mirror";
-      return ReplaceInstruction(dot, dot_operator_reordered);
+      RETURN_IF_ERROR(ReplaceInstruction(dot, dot_operator_reordered));
+      LogAppliedRule("dot/associative_reorder_operator");
+      return absl::OkStatus();
     }
   }
 
@@ -4388,7 +4398,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleDot(HloInstruction* dot) {
           lhs->shape().dimensions().size(), rhs->shape().dimensions().size(),
           dnums) &&
       ShouldStrengthReduceDotToReduce(dot)) {
-    return RewriteBatchPlusContractingAsReduce(dot_cast, lhs, rhs, dnums);
+    RETURN_IF_ERROR(
+        RewriteBatchPlusContractingAsReduce(dot_cast, lhs, rhs, dnums));
+    LogAppliedRule("dot/batch_contracting_to_reduce");
+    return absl::OkStatus();
   }
 
   // Simplify dot(reshape(transpose(A)), Const) to:
@@ -4400,7 +4413,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleDot(HloInstruction* dot) {
     VLOG(10) << " Replaced dot " << dot->ToString()
              << " with new dot operation: "
              << dot_of_reorder_optimized->ToString();
-    return ReplaceInstruction(dot, dot_of_reorder_optimized);
+    RETURN_IF_ERROR(ReplaceInstruction(dot, dot_of_reorder_optimized));
+    LogAppliedRule("dot/reorder_contracting_dims");
+    return absl::OkStatus();
   }
 
   ASSIGN_OR_RETURN(HloInstruction * dot_of_concat_optimized,
@@ -4408,7 +4423,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleDot(HloInstruction* dot) {
   if (dot_of_concat_optimized) {
     VLOG(10) << "Replaced dot(concat(...), constant) with add(dot(..., "
                 "constant)...)";
-    return ReplaceInstruction(dot, dot_of_concat_optimized);
+    RETURN_IF_ERROR(ReplaceInstruction(dot, dot_of_concat_optimized));
+    LogAppliedRule("dot/dot_of_concat");
+    return absl::OkStatus();
   }
 
   // Simplify dot(ConstA, Gather(Index, ConstB)) to:
@@ -4419,23 +4436,28 @@ absl::Status AlgebraicSimplifierVisitor::HandleDot(HloInstruction* dot) {
   if (dot_of_gather_optimized) {
     VLOG(10) << "Replaced dot(constA, gather(i, constB)) with "
                 "gather(i, dot*(constA, constB))";
-    return ReplaceInstruction(dot, dot_of_gather_optimized);
+    RETURN_IF_ERROR(ReplaceInstruction(dot, dot_of_gather_optimized));
+    LogAppliedRule("dot/dot_of_gather");
+    return absl::OkStatus();
   }
 
   ASSIGN_OR_RETURN(bool removed_degenerate_dimensions,
                    RemoveDegenerateDimensionFromDot(dot_cast));
   if (removed_degenerate_dimensions) {
+    LogAppliedRule("dot/remove_degenerate_dim");
     return absl::OkStatus();
   }
 
   ASSIGN_OR_RETURN(bool removed_transposes,
                    RemoveTransposesFromDotOperands(dot_cast));
   if (removed_transposes) {
+    LogAppliedRule("dot/remove_transposes_from_operands");
     return absl::OkStatus();
   }
 
   ASSIGN_OR_RETURN(bool moved_param_to_rhs, MoveDotParamToRhs(dot_cast));
   if (moved_param_to_rhs) {
+    LogAppliedRule("dot/move_param_to_rhs");
     return absl::OkStatus();
   }
 
