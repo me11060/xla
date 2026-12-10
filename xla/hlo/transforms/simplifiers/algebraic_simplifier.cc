@@ -1869,22 +1869,29 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcastConvert(
 }
 
 absl::Status AlgebraicSimplifierVisitor::HandleCopy(HloInstruction* copy) {
+  const int64_t r = Rank(copy);
   if (SwapCopyBitcastCopy(copy)) {
+    LogAppliedRule("copy/swap_copy_bitcast_copy");
     return absl::OkStatus();
   }
   // If a copy feeds a copy, make it a single copy.
   HloInstruction* op;
   if (Match(copy, m::Copy(m::Copy(m::Op(&op))))) {
     if (ShapeUtil::Equal(op->shape(), copy->shape())) {
-      return ReplaceInstruction(copy, op);
+      RETURN_IF_ERROR(ReplaceInstruction(copy, op));
+      LogAppliedRule("copy/rule01", {r});
+      return absl::OkStatus();
     }
-    return ReplaceWithNewInstruction(
-        copy, HloInstruction::CreateUnary(copy->shape(), HloOpcode::kCopy, op));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
+        copy, HloInstruction::CreateUnary(copy->shape(), HloOpcode::kCopy, op)));
+    LogAppliedRule("copy/rule01", {r});
+    return absl::OkStatus();
   }
   // All copies can be eliminated (assuming layout constraints are satisfied).
   if ((!copy->has_sharding() ||
        copy->GetModule()->entry_computation()->root_instruction() != copy) &&
       ReplaceInstructionIfCompatible(copy, copy->mutable_operand(0))) {
+    LogAppliedRule("copy/rule02", {r});
     return absl::OkStatus();
   }
 
@@ -1899,6 +1906,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleCopy(HloInstruction* copy) {
         BitcastingOperandOfReshapeOrCopyChain(copy, options_);
     if (bitcast_operand != nullptr) {
       ReplaceWithBitcast(copy, bitcast_operand);
+      LogAppliedRule("copy/to_bitcast");
       return absl::OkStatus();
     }
   }
@@ -1907,10 +1915,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleCopy(HloInstruction* copy) {
   if (copy->operand(0)->opcode() == HloOpcode::kReshape &&
       copy->operand(0)->user_count() == 1 &&
       ShapeUtil::ReshapeIsBitcast(copy->operand(0)->shape(), copy->shape())) {
-    return ReplaceWithNewInstruction(
+    const int64_t r1 = Rank(copy->operand(0)->operand(0));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         copy,
         copy->operand(0)->CloneWithNewOperands(
-            copy->shape(), {copy->mutable_operand(0)->mutable_operand(0)}));
+            copy->shape(), {copy->mutable_operand(0)->mutable_operand(0)})));
+    LogAppliedRule("copy/rule03", {r1, r});
+    return absl::OkStatus();
   }
 
   if (options_.is_layout_sensitive()) {
@@ -1921,6 +1932,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleCopy(HloInstruction* copy) {
       Match(reshape, m::Reshape(m::Copy(&copy_before, m::Op()).WithOneUser()));
 
       HloInstruction* reshape_operand = reshape->mutable_operand(0);
+      const int64_t r1 = Rank(reshape_operand);
       bool reshape_is_hardware_bitcast =
           options_.ReshapeIsBitcast(reshape_operand->shape(), reshape->shape());
 
@@ -2001,7 +2013,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleCopy(HloInstruction* copy) {
           if (copy_before != nullptr) {
             VLOG(5) << "Copy-before: " << copy_before->ToString();
           }
-          return ReplaceInstruction(copy, new_reshape);
+          RETURN_IF_ERROR(ReplaceInstruction(copy, new_reshape));
+          LogAppliedRule("copy/rule04", {r1, r});
+          return absl::OkStatus();
         }
       }
     }
