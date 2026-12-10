@@ -8177,14 +8177,19 @@ absl::Status AlgebraicSimplifierVisitor::HandleDynamicSlice(
   if (dynamic_slice->parent()->IsAsyncComputation()) {
     return absl::OkStatus();
   }
+  const int64_t r = Rank(dynamic_slice);
   auto operand = dynamic_slice->mutable_operand(0);
   if (ShapeUtil::IsScalar(dynamic_slice->shape())) {
-    return ReplaceInstruction(dynamic_slice, operand);
+    RETURN_IF_ERROR(ReplaceInstruction(dynamic_slice, operand));
+    LogAppliedRule("dynamic_slice/rule01", {r});
+    return absl::OkStatus();
   }
   // DynamicSlice where operand has the same size as the output is simply equal
   // to operand.
   if (SameShape(operand, dynamic_slice)) {
-    return ReplaceInstruction(dynamic_slice, operand);
+    RETURN_IF_ERROR(ReplaceInstruction(dynamic_slice, operand));
+    LogAppliedRule("dynamic_slice/rule01", {r});
+    return absl::OkStatus();
   }
 
   // DynamicSlice clamps the offset. If the slice size has the same size on a
@@ -8204,14 +8209,17 @@ absl::Status AlgebraicSimplifierVisitor::HandleDynamicSlice(
     for (int64_t dim : same_size_dims_to_simplify) {
       new_operands[dim + 1] = zero;
     }
-    return ReplaceInstruction(
+    RETURN_IF_ERROR(ReplaceInstruction(
         dynamic_slice,
         dynamic_slice->AddInstruction(dynamic_slice->CloneWithNewOperands(
-            dynamic_slice->shape(), new_operands)));
+            dynamic_slice->shape(), new_operands))));
+    LogAppliedRule("dynamic_slice/rule02", {r});
+    return absl::OkStatus();
   }
 
   HloInstruction* broadcast_operand;
   if (Match(operand, m::Broadcast(m::Op(&broadcast_operand)))) {
+    const int64_t r1 = Rank(broadcast_operand);
     std::vector<HloInstruction*> new_indices;
     new_indices.reserve(broadcast_operand->shape().dimensions().size());
     std::vector<int64_t> new_slice_sizes;
@@ -8242,13 +8250,22 @@ absl::Status AlgebraicSimplifierVisitor::HandleDynamicSlice(
             dynamic_slice->shape(), new_dynamic_slice, operand->dimensions()));
     VLOG(3) << "New dynamic slice: " << dynamic_slice->ToString();
     VLOG(3) << "New broadcast: " << new_broadcast->ToString();
-    return ReplaceInstruction(dynamic_slice, new_broadcast);
+    RETURN_IF_ERROR(ReplaceInstruction(dynamic_slice, new_broadcast));
+    LogAppliedRule("dynamic_slice/rule03", {r1, r - r1});
+    return absl::OkStatus();
   }
 
   HloInstruction *reshape, *reshape_operand;
+  std::optional<ShapeUtil::ShapeEqualityDescriptor> trivial_reshape;
   if (Match(operand, m::Reshape(&reshape, m::Op(&reshape_operand))) &&
-      reshape->ReshapeMerelyInsertsOrDeletes1SizedDimensions().has_value() &&
+      (trivial_reshape = reshape->ReshapeMerelyInsertsOrDeletes1SizedDimensions())
+          .has_value() &&
       !options_.is_layout_sensitive()) {
+    const int64_t r2 =
+        static_cast<int64_t>(trivial_reshape->deleted_dimensions.size());
+    const int64_t r3 =
+        static_cast<int64_t>(trivial_reshape->inserted_dimensions.size());
+    const int64_t r1 = Rank(reshape_operand) - r2;
     auto unmodified_dims = ShapeUtil::DimensionsUnmodifiedByReshape(
         reshape_operand->shape(), reshape->shape());
     HloInstruction* zero = MakeScalarLike(dynamic_slice->mutable_operand(1), 0);
@@ -8268,9 +8285,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleDynamicSlice(
             ShapeUtil::MakeShape(dynamic_slice->shape().element_type(),
                                  slice_sizes),
             reshape_operand, starts, slice_sizes));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         dynamic_slice, HloInstruction::CreateReshape(dynamic_slice->shape(),
-                                                     new_dynamic_slice));
+                                                     new_dynamic_slice)));
+    LogAppliedRule("dynamic_slice/rule04", {r1, r2, r3});
+    return absl::OkStatus();
   }
 
   HloInstruction *transpose, *transpose_operand;
@@ -8286,10 +8305,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleDynamicSlice(
                                    dynamic_slice->operands().end()),
                     output_to_input),
             Permute(dynamic_slice->dynamic_slice_sizes(), output_to_input)));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         dynamic_slice,
         HloInstruction::CreateTranspose(dynamic_slice->shape(), new_slice,
-                                        transpose->dimensions()));
+                                        transpose->dimensions())));
+    LogAppliedRule("dynamic_slice/rule05", {r});
+    return absl::OkStatus();
   }
 
   // Convert a dynamic slice into a slice if all offsets are constant, the
@@ -8326,10 +8347,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleDynamicSlice(
       slice_limits[i] =
           std::min(max_offset, *offset) + dynamic_slice->shape().dimensions(i);
     }
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         dynamic_slice,
         HloInstruction::CreateSlice(dynamic_slice->shape(), operand,
-                                    slice_starts, slice_limits, slice_strides));
+                                    slice_starts, slice_limits, slice_strides)));
+    LogAppliedRule("dynamic_slice/rule06", {r});
+    return absl::OkStatus();
   }
 
   // Convert the dynamic slice of an iota to just a reference to the index
@@ -8400,9 +8423,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleDynamicSlice(
               result->shape(), HloOpcode::kMultiply, result, multiplier));
         }
 
-        return ReplaceWithNewInstruction(
+        RETURN_IF_ERROR(ReplaceWithNewInstruction(
             dynamic_slice,
-            HloInstruction::CreateReshape(dynamic_slice->shape(), result));
+            HloInstruction::CreateReshape(dynamic_slice->shape(), result)));
+        LogAppliedRule(multiplier ? "dynamic_slice/rule08"
+                                  : "dynamic_slice/rule07",
+                       {});
+        return absl::OkStatus();
       }
     }
   }
@@ -8431,6 +8458,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleDynamicSlice(
       RETURN_IF_ERROR(dynamic_slice->ReplaceOperandWith(i, combined_index));
     }
     MarkAsChanged();
+    LogAppliedRule("dynamic_slice/rule09", {r});
   }
   return absl::OkStatus();
 }
