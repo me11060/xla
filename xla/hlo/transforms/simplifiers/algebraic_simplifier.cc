@@ -6227,7 +6227,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleExp(
   // Exp(0) => 1
   if (Match(exponential, m::Exp(m::ConstantScalar(0))) ||
       Match(exponential, m::Exp(m::Broadcast(m::ConstantScalar(0))))) {
-    return ReplaceInstruction(exponential, MakeScalarLike(exponential, 1.0));
+    RETURN_IF_ERROR(
+        ReplaceInstruction(exponential, MakeScalarLike(exponential, 1.0)));
+    LogAppliedRule("exp/exp_zero");
+    return absl::OkStatus();
   }
   return absl::OkStatus();
 }
