@@ -2348,9 +2348,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleConstant(
   // Tuple constants aren't directly supported by any backend. Expand them into
   // explicit Tuple instructions.
   if (constant->shape().IsTuple()) {
-    return ReplaceInstruction(
+    RETURN_IF_ERROR(ReplaceInstruction(
         constant,
-        BuildTupleConstant(computation_, constant->literal(), simplifier_));
+        BuildTupleConstant(computation_, constant->literal(), simplifier_)));
+    LogAppliedRule("constant/tuple_to_constants");
+    return absl::OkStatus();
   }
 
   if (constant->shape().element_type() == TOKEN) {
@@ -2366,14 +2368,18 @@ absl::Status AlgebraicSimplifierVisitor::HandleConstant(
         simplifier_->CreateConstantWithLayoutUpdated(std::move(unique_scalar)));
     HloInstruction* broadcast = constant->AddInstruction(
         HloInstruction::CreateBroadcast(constant->shape(), scalar, {}));
-    return ReplaceInstruction(constant, broadcast);
+    RETURN_IF_ERROR(ReplaceInstruction(constant, broadcast));
+    LogAppliedRule("constant/splat_to_broadcast");
+    return absl::OkStatus();
   }
 
   // If a literal is an increasing sequence from zero, replace it with an iota.
   if (ShapeUtil::ElementsIn(constant->shape()) > 1 &&
       constant->literal().IsR1Iota()) {
-    return ReplaceWithNewInstruction(
-        constant, HloInstruction::CreateIota(constant->shape(), 0));
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
+        constant, HloInstruction::CreateIota(constant->shape(), 0)));
+    LogAppliedRule("constant/to_iota");
+    return absl::OkStatus();
   }
 
   if (std::optional<int64_t> stride = constant->literal().IsR1StridedIota()) {
@@ -2381,10 +2387,12 @@ absl::Status AlgebraicSimplifierVisitor::HandleConstant(
     HloInstruction* stride_hlo = MakeScalarLike(constant, *stride);
     HloInstruction* iota = constant->AddInstruction(
         HloInstruction::CreateIota(constant->shape(), 0));
-    return ReplaceWithNewInstruction(
+    RETURN_IF_ERROR(ReplaceWithNewInstruction(
         constant,
         HloInstruction::CreateBinary(constant->shape(), HloOpcode::kMultiply,
-                                     iota, stride_hlo));
+                                     iota, stride_hlo)));
+    LogAppliedRule("constant/to_scaled_iota");
+    return absl::OkStatus();
   }
 
   return absl::OkStatus();
