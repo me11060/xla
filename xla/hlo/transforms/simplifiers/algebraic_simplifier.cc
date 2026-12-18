@@ -5961,28 +5961,28 @@ absl::Status AlgebraicSimplifierVisitor::HandleCompare(
     if (compare->comparison_direction() == ComparisonDirection::kLt &&
         IsAll(rhs, 0)) {
       RETURN_IF_ERROR(ReplaceInstruction(compare, MakeScalarLike(compare, false)));
-      LogAppliedRule("compare/unsigned_lt_zero");
+      LogAppliedRule("compare/rule01", {r});
       return absl::OkStatus();
     }
     // X u>= 0 -> true
     if (compare->comparison_direction() == ComparisonDirection::kGe &&
         IsAll(rhs, 0)) {
       RETURN_IF_ERROR(ReplaceInstruction(compare, MakeScalarLike(compare, true)));
-      LogAppliedRule("compare/unsigned_ge_zero");
+      LogAppliedRule("compare/rule02", {r});
       return absl::OkStatus();
     }
     // 0 u>  X -> false
     if (compare->comparison_direction() == ComparisonDirection::kGt &&
         IsAll(lhs, 0)) {
       RETURN_IF_ERROR(ReplaceInstruction(compare, MakeScalarLike(compare, false)));
-      LogAppliedRule("compare/zero_unsigned_gt");
+      LogAppliedRule("compare/rule03", {r});
       return absl::OkStatus();
     }
     // 0 u<= X -> true
     if (compare->comparison_direction() == ComparisonDirection::kLe &&
         IsAll(lhs, 0)) {
       RETURN_IF_ERROR(ReplaceInstruction(compare, MakeScalarLike(compare, true)));
-      LogAppliedRule("compare/zero_unsigned_le");
+      LogAppliedRule("compare/rule04", {r});
       return absl::OkStatus();
     }
   }
