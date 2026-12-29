@@ -2638,7 +2638,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
               },
               divide->shape().element_type())) {
     RETURN_IF_ERROR(ReplaceWithNewInstruction(divide, std::move(shift)));
-    LogAppliedRule("divide/divide_to_shift");
+    LogUnverifiedRule("divide/divide_to_shift", {r});
     return absl::OkStatus();
   }
 
@@ -2651,7 +2651,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
         HloInstruction::CreateBinary(*shape, HloOpcode::kSubtract, a, b));
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         divide, HloInstruction::CreateUnary(*shape, HloOpcode::kExp, subtract)));
-    LogAppliedRule("divide/exp_div_exp");
+    LogUnverifiedRule("divide/exp_div_exp", {r});
     return absl::OkStatus();
   }
 
@@ -2665,7 +2665,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleDivide(HloInstruction* divide) {
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         divide, HloInstruction::CreateBinary(divide->shape(),
                                              HloOpcode::kMultiply, a, new_exp)));
-    LogAppliedRule("divide/div_exp");
+    LogUnverifiedRule("divide/div_exp", {r});
     return absl::OkStatus();
   }
 
