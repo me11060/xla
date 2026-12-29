@@ -6387,17 +6387,18 @@ absl::Status AlgebraicSimplifierVisitor::HandleReal(HloInstruction* real) {
 
 // Imag(Complex(r, i)) -> i
 absl::Status AlgebraicSimplifierVisitor::HandleImag(HloInstruction* imag) {
+  const int64_t r = Rank(imag);
   HloInstruction* op;
   if (Match(imag, m::Imag(m::Complex(m::Op(), m::Op(&op))))) {
     RETURN_IF_ERROR(ReplaceInstruction(imag, op));
-    LogAppliedRule("imag/imag_of_complex");
+    LogUnverifiedRule("imag/imag_of_complex", {r});
     return absl::OkStatus();
   }
   // imag(x) -> 0 if x is not complex.
   if (!ShapeUtil::ElementIsComplex(imag->operand(0)->shape())) {
     RETURN_IF_ERROR(
         ReplaceInstruction(imag, BroadcastZeros(computation_, imag->shape())));
-    LogAppliedRule("imag/non_complex_zero");
+    LogUnverifiedRule("imag/non_complex_zero", {r});
     return absl::OkStatus();
   }
   return absl::OkStatus();
