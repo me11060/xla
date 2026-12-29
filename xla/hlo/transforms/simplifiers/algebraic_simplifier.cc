@@ -2390,7 +2390,8 @@ AlgebraicSimplifierVisitor::TryRemoveUpcastAndDowncastSurroundingBinaryOp(
           ShapeUtil::ChangeElementType(bin_op_instr->shape(), final_type),
           {arg_1, arg_2}));
   RETURN_IF_ERROR(ReplaceInstruction(final_convert_instr, new_bin_op));
-  LogAppliedRule("convert/remove_upcast_downcast_binary_op");
+  LogUnverifiedRule("convert/remove_upcast_downcast_binary_op",
+                    {Rank(new_bin_op)});
   return absl::OkStatus();
 }
 
@@ -6246,6 +6247,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleCompare(
 
 absl::Status AlgebraicSimplifierVisitor::HandleConvert(
     HloInstruction* convert) {
+  const int64_t r = Rank(convert);
   PrimitiveType src_type = convert->operand(0)->shape().element_type();
   PrimitiveType dest_type = convert->shape().element_type();
   // A conversion to the same element type as the operand is a nop and can be
@@ -6253,7 +6255,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleConvert(
   // constant.
   if (src_type == dest_type) {
     RETURN_IF_ERROR(ReplaceInstruction(convert, convert->mutable_operand(0)));
-    LogAppliedRule("convert/noop");
+    LogUnverifiedRule("convert/noop", {r});
     return absl::OkStatus();
   }
 
@@ -6271,7 +6273,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleConvert(
   if (IsConvertPairNoOp(convert)) {
     RETURN_IF_ERROR(ReplaceInstruction(
         convert, convert->mutable_operand(0)->mutable_operand(0)));
-    LogAppliedRule("convert/noop_pair");
+    LogUnverifiedRule("convert/noop_pair", {r});
     return absl::OkStatus();
   }
 
@@ -6289,7 +6291,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleConvert(
     VLOG(10) << "Replacing convert(constant) with constant";
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         convert, HloInstruction::CreateConstant(std::move(dest_literal))));
-    LogAppliedRule("convert/constant_fold");
+    LogUnverifiedRule("convert/constant_fold", {r});
     return absl::OkStatus();
   }
 
