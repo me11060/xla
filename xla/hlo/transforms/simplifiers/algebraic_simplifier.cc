@@ -1838,7 +1838,9 @@ bool AlgebraicSimplifierVisitor::SwapCopyBitcastCopy(
             bitcast->CloneWithNewOperands(new_shape.value(), {op})));
     VLOG(2) << "Replace with " << repl->operand(0)->ToString() << "\n"
             << repl->ToString() << "\n";
+    const auto ranks = ChainRanks(root_copy, op);
     CHECK_OK(ReplaceWithNewInstruction(root_copy, std::move(repl)));
+    LogUnverifiedRule("copy/swap_copy_bitcast_copy", ranks);
     return true;
   }
 
@@ -1854,7 +1856,9 @@ bool AlgebraicSimplifierVisitor::SwapCopyBitcastCopy(
             root_copy->CloneWithNewOperands(new_shape.value(), {op})));
     VLOG(2) << "Replace with " << repl->operand(0)->ToString() << "\n"
             << repl->ToString() << "\n";
+    const auto ranks = ChainRanks(root_copy, op);
     CHECK_OK(ReplaceWithNewInstruction(root_copy, std::move(repl)));
+    LogUnverifiedRule("copy/swap_copy_bitcast_copy", ranks);
     return true;
   }
   return false;
@@ -1933,7 +1937,6 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcastConvert(
 absl::Status AlgebraicSimplifierVisitor::HandleCopy(HloInstruction* copy) {
   const int64_t r = Rank(copy);
   if (SwapCopyBitcastCopy(copy)) {
-    LogAppliedRule("copy/swap_copy_bitcast_copy");
     return absl::OkStatus();
   }
   // If a copy feeds a copy, make it a single copy.
@@ -1967,8 +1970,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleCopy(HloInstruction* copy) {
     HloInstruction* bitcast_operand =
         BitcastingOperandOfReshapeOrCopyChain(copy, options_);
     if (bitcast_operand != nullptr) {
+      const auto ranks = ChainRanks(copy, bitcast_operand);
       ReplaceWithBitcast(copy, bitcast_operand);
-      LogAppliedRule("copy/to_bitcast");
+      LogUnverifiedRule("copy/to_bitcast", ranks);
       return absl::OkStatus();
     }
   }
