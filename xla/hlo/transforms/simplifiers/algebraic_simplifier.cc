@@ -1356,9 +1356,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleAllToAll(
   if (all_to_all->shape().IsArray() &&
       Match(all_to_all->mutable_operand(0),
             m::Broadcast(m::ConstantScalar()))) {
+    const int64_t r = Rank(all_to_all);
     RETURN_IF_ERROR(
         ReplaceInstruction(all_to_all, all_to_all->mutable_operand(0)));
-    LogAppliedRule("all_to_all/broadcast_constant");
+    LogUnverifiedRule("all_to_all/broadcast_constant", {r});
     return absl::OkStatus();
   }
   return absl::OkStatus();
