@@ -6344,9 +6344,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleExp(
   // Exp(0) => 1
   if (Match(exponential, m::Exp(m::ConstantScalar(0))) ||
       Match(exponential, m::Exp(m::Broadcast(m::ConstantScalar(0))))) {
+    const int64_t r = Rank(exponential);
     RETURN_IF_ERROR(
         ReplaceInstruction(exponential, MakeScalarLike(exponential, 1.0)));
-    LogAppliedRule("exp/exp_zero");
+    LogUnverifiedRule("exp/exp_zero", {r});
     return absl::OkStatus();
   }
   return absl::OkStatus();
