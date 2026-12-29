@@ -7703,7 +7703,7 @@ absl::StatusOr<bool> AlgebraicSimplifierVisitor::TrySimplifyScalarSlice(
                      {slice->slice_starts(0) - operand_start},
                      {slice->slice_starts(0) - operand_start + 1},
                      slice->slice_strides())));
-      LogAppliedRule("slice/scalar_slice_of_concat_fallback");
+      LogUnverifiedRule("slice/scalar_slice_of_concat_fallback", {});
     }
     return true;
   }
@@ -7760,6 +7760,7 @@ absl::StatusOr<bool> AlgebraicSimplifierVisitor::TryToReorderSliceAndReshape(
     simplifier_->UpdateLayout(new_slice->mutable_shape());
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         slice, HloInstruction::CreateReshape(slice->shape(), new_slice)));
+    LogUnverifiedRule("slice/reorder_slice_and_reshape", {rank, slice_rank});
     return true;
   }
   return false;
@@ -8091,7 +8092,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
             ShapeUtil::TrueNumDimensions(new_rhs->shape()), dnums)) {
       VLOG(10) << "Reordering slice into dot operands";
       RETURN_IF_ERROR(ReplaceInstruction(slice, new_dot));
-      LogAppliedRule("slice/slice_of_dot");
+      LogUnverifiedRule("slice/slice_of_dot",
+                        {Rank(new_lhs), Rank(new_rhs), r});
       return absl::OkStatus();
     }
   }
@@ -8240,7 +8242,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
               /*reduce_computation=*/reduce_window->to_apply()));
       RETURN_IF_ERROR(ReplaceWithNewInstruction(
           slice, HloInstruction::CreateReshape(slice->shape(), reduce)));
-      LogAppliedRule("slice/slice_of_reduce_window");
+      LogUnverifiedRule("slice/slice_of_reduce_window", {r});
       return absl::OkStatus();
     }
   }
@@ -8251,7 +8253,6 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
     ASSIGN_OR_RETURN(replaced, TryToReorderSliceAndReshape(slice));
   }
   if (replaced) {
-    LogAppliedRule("slice/reorder_slice_and_reshape");
     return absl::OkStatus();
   }
 
@@ -8260,7 +8261,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleSlice(HloInstruction* slice) {
     ASSIGN_OR_RETURN(reversed, TryToReorderSliceAndReverse(slice));
   }
   if (reversed) {
-    LogAppliedRule("slice/reorder_slice_and_reverse");
+    LogUnverifiedRule("slice/reorder_slice_and_reverse", {r});
     return absl::OkStatus();
   }
 
