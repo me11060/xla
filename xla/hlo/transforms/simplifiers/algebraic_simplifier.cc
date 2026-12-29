@@ -2097,7 +2097,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleConcatenate(
   if (operands.size() == 1) {
     // Unary concatenates are useless.
     if (ReplaceInstructionIfCompatible(concatenate, operands[0])) {
-      LogAppliedRule("concatenate/unary");
+      LogUnverifiedRule("concatenate/unary", {r});
     }
     return absl::OkStatus();
   }
