@@ -11403,10 +11403,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleConvolution(
 absl::Status AlgebraicSimplifierVisitor::HandleMap(HloInstruction* map) {
   auto* map_computation = map->to_apply();
   auto* map_root = map_computation->root_instruction();
+  const int64_t r = Rank(map);
   if (map_root->opcode() == HloOpcode::kParameter) {
     if (ReplaceInstructionIfCompatible(
             map, map->mutable_operand(map_root->parameter_number()))) {
-      LogAppliedRule("map/parameter");
+      LogUnverifiedRule("map/parameter", {r});
     }
     return absl::OkStatus();
   }
@@ -11417,13 +11418,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleMap(HloInstruction* map) {
     auto clone = map_root->CloneWithNewOperands(map_root->shape(), {});
     if (ShapeUtil::IsScalar(map->shape())) {
       RETURN_IF_ERROR(ReplaceWithNewInstruction(map, std::move(clone)));
-      LogAppliedRule("map/constant");
+      LogUnverifiedRule("map/constant", {r});
       return absl::OkStatus();
     }
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         map, HloInstruction::CreateBroadcast(
                  map->shape(), map->AddInstruction(std::move(clone)), {})));
-    LogAppliedRule("map/constant");
+    LogUnverifiedRule("map/constant", {r});
     return absl::OkStatus();
   }
   // Inline the map if the map computation only contains an elementwise
@@ -11441,7 +11442,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleMap(HloInstruction* map) {
   }
   auto clone = map_root->CloneWithNewOperands(map->shape(), new_operands);
   RETURN_IF_ERROR(ReplaceWithNewInstruction(map, std::move(clone)));
-  LogAppliedRule("map/inline_elementwise");
+  LogUnverifiedRule("map/inline_elementwise", {r});
   return absl::OkStatus();
 }
 
