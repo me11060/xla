@@ -6315,22 +6315,25 @@ absl::Status AlgebraicSimplifierVisitor::HandleCustomCall(
       pad_to_static0 == pad_to_static1 &&
       SameShape(custom_call->shape(), pad_to_static_operand->shape())) {
     RETURN_IF_ERROR(ReplaceInstruction(custom_call, pad_to_static_operand));
-    LogAppliedRule("custom_call/slice_to_dynamic_pad_to_static");
+    // SliceToDynamic takes one size operand per dimension. This pattern
+    // matches exactly one size operand.
+    LogUnverifiedRule("custom_call/slice_to_dynamic_pad_to_static", {});
     return absl::OkStatus();
   }
   if (options_.is_layout_sensitive() &&
       custom_call->IsCustomCall("LayoutConstraint")) {
+    const auto ranks = ArrayRanks(custom_call->shape());
     if (SameShape(custom_call->shape(), custom_call->operand(0)->shape())) {
       RETURN_IF_ERROR(
           ReplaceInstruction(custom_call, custom_call->mutable_operand(0)));
-      LogAppliedRule("custom_call/layout_constraint_noop");
+      LogUnverifiedRule("custom_call/layout_constraint_noop", ranks);
       return absl::OkStatus();
     }
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         custom_call,
         HloInstruction::CreateUnary(custom_call->shape(), HloOpcode::kCopy,
                                     custom_call->mutable_operand(0))));
-    LogAppliedRule("custom_call/layout_constraint_to_copy");
+    LogUnverifiedRule("custom_call/layout_constraint_to_copy", ranks);
     return absl::OkStatus();
   }
   return absl::OkStatus();
