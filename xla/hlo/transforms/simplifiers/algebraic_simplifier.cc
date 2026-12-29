@@ -2415,10 +2415,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleConstant(
   // Tuple constants aren't directly supported by any backend. Expand them into
   // explicit Tuple instructions.
   if (constant->shape().IsTuple()) {
+    const auto ranks = ArrayRanks(constant->shape());
     RETURN_IF_ERROR(ReplaceInstruction(
         constant,
         BuildTupleConstant(computation_, constant->literal(), simplifier_)));
-    LogAppliedRule("constant/tuple_to_constants");
+    LogUnverifiedRule("constant/tuple_to_constants", ranks);
     return absl::OkStatus();
   }
 
@@ -2436,7 +2437,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleConstant(
     HloInstruction* broadcast = constant->AddInstruction(
         HloInstruction::CreateBroadcast(constant->shape(), scalar, {}));
     RETURN_IF_ERROR(ReplaceInstruction(constant, broadcast));
-    LogAppliedRule("constant/splat_to_broadcast");
+    LogUnverifiedRule("constant/splat_to_broadcast", {Rank(broadcast)});
     return absl::OkStatus();
   }
 
@@ -2445,7 +2446,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleConstant(
       constant->literal().IsR1Iota()) {
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         constant, HloInstruction::CreateIota(constant->shape(), 0)));
-    LogAppliedRule("constant/to_iota");
+    LogUnverifiedRule("constant/to_iota", {});
     return absl::OkStatus();
   }
 
@@ -2458,7 +2459,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleConstant(
         constant,
         HloInstruction::CreateBinary(constant->shape(), HloOpcode::kMultiply,
                                      iota, stride_hlo)));
-    LogAppliedRule("constant/to_scaled_iota");
+    LogUnverifiedRule("constant/to_scaled_iota", {});
     return absl::OkStatus();
   }
 
