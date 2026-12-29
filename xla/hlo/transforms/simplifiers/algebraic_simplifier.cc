@@ -92,8 +92,8 @@ int64_t Rank(const HloInstruction* inst) {
   return static_cast<int64_t>(inst->shape().dimensions().size());
 }
 
-void LogAppliedRule(absl::string_view rule_id,
-                    absl::Span<const int64_t> ranks) {
+void LogRuleRanks(absl::string_view key, absl::string_view rule_id,
+                  absl::Span<const int64_t> ranks) {
   std::string ranks_str = "[";
   for (size_t i = 0; i < ranks.size(); ++i) {
     if (i > 0) {
@@ -102,11 +102,47 @@ void LogAppliedRule(absl::string_view rule_id,
     absl::StrAppend(&ranks_str, ranks[i]);
   }
   absl::StrAppend(&ranks_str, "]");
-  LOG(INFO) << "[ALGSIMP_RULE] verify=" << rule_id << " ranks=" << ranks_str;
+  LOG(INFO) << "[ALGSIMP_RULE] " << key << "=" << rule_id
+            << " ranks=" << ranks_str;
+}
+
+void LogAppliedRule(absl::string_view rule_id,
+                    absl::Span<const int64_t> ranks) {
+  LogRuleRanks("verify", rule_id, ranks);
 }
 
 void LogAppliedRule(absl::string_view rule_id) {
   LOG(INFO) << "[ALGSIMP_RULE] rule=" << rule_id;
+}
+
+void LogUnverifiedRule(absl::string_view rule_id,
+                       absl::Span<const int64_t> ranks) {
+  LogRuleRanks("rule", rule_id, ranks);
+}
+
+std::vector<int64_t> ArrayRanks(const Shape& shape) {
+  std::vector<int64_t> ranks;
+  ShapeUtil::ForEachSubshape(shape, [&](const Shape& part, const ShapeIndex&) {
+    if (part.IsArray()) {
+      ranks.push_back(part.dimensions().size());
+    }
+  });
+  return ranks;
+}
+
+std::vector<int64_t> ChainRanks(const HloInstruction* root,
+                                const HloInstruction* input) {
+  std::vector<int64_t> ranks;
+  for (const HloInstruction* node = root; node != input;
+       node = node->operand(0)) {
+    if (node->opcode() == HloOpcode::kBitcast ||
+        node->opcode() == HloOpcode::kReshape) {
+      ranks.push_back(Rank(node));
+    }
+  }
+  ranks.push_back(Rank(input));
+  std::reverse(ranks.begin(), ranks.end());
+  return ranks;
 }
 
 // Unwraps broadcasts hunting for a constant.  If we find one, checks if the
@@ -1201,6 +1237,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleAdd(HloInstruction* add) {
           return absl::c_linear_search(rhs_dnums.update_window_dims(), dim);
         },
         rhs_scatter_update->shape());
+    const int64_t index_rank = Rank(lhs_scatter_index);
+    const int64_t update_rank = Rank(lhs_scatter_update);
     // Concatenate the indices and updates
     if (index_concat_is_safe && same_dimension_numbers &&
         index_concat_dimension &&
@@ -1220,7 +1258,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleAdd(HloInstruction* add) {
           add, HloInstruction::CreateScatter(
                    add->shape(), new_operand, new_index, new_update,
                    lhs->to_apply(), lhs_dnums, false, false)));
-      LogAppliedRule("add/scatter_plus_scatter_concat");
+      LogUnverifiedRule("add/scatter_plus_scatter_concat",
+                        {r, index_rank, update_rank});
       return absl::OkStatus();
     }
     ASSIGN_OR_RETURN(HloInstruction * new_operand,
@@ -1229,21 +1268,25 @@ absl::Status AlgebraicSimplifierVisitor::HandleAdd(HloInstruction* add) {
     RETURN_IF_ERROR(rhs->ReplaceOperandWith(0, new_operand));
     RETURN_IF_ERROR(lhs->ReplaceOperandWith(0, rhs));
     RETURN_IF_ERROR(ReplaceInstruction(add, lhs));
-    LogAppliedRule("add/scatter_plus_scatter_nested");
+    // The indices have equal ranks, but the update windows may differ.
+    LogUnverifiedRule("add/scatter_plus_scatter_nested",
+                      {r, index_rank, update_rank, Rank(rhs_scatter_update)});
     return absl::OkStatus();
   } else if (rhs_scatter) {
     ASSIGN_OR_RETURN(HloInstruction * new_operand,
                      MakeBinaryHlo(HloOpcode::kAdd, lhs, rhs_scatter_operand));
     RETURN_IF_ERROR(rhs->ReplaceOperandWith(0, new_operand));
     RETURN_IF_ERROR(ReplaceInstruction(add, rhs));
-    LogAppliedRule("add/add_scatter");
+    LogUnverifiedRule("add/add_scatter",
+                      {r, Rank(rhs_scatter_index), Rank(rhs_scatter_update)});
     return absl::OkStatus();
   } else if (lhs_scatter) {
     ASSIGN_OR_RETURN(HloInstruction * new_operand,
                      MakeBinaryHlo(HloOpcode::kAdd, lhs_scatter_operand, rhs));
     RETURN_IF_ERROR(lhs->ReplaceOperandWith(0, new_operand));
     RETURN_IF_ERROR(ReplaceInstruction(add, lhs));
-    LogAppliedRule("add/add_scatter");
+    LogUnverifiedRule("add/add_scatter",
+                      {r, Rank(lhs_scatter_index), Rank(lhs_scatter_update)});
     return absl::OkStatus();
   }
   return absl::OkStatus();
@@ -2933,7 +2976,7 @@ absl::Status AlgebraicSimplifierVisitor::SimplifyTransposeOfBroadcast(
       transpose, MakeBroadcastHlo(broadcast->mutable_operand(0), new_bcast_dims,
                                   transpose->shape())));
   if (is_bitcast) {
-    LogAppliedRule("bitcast/transpose_of_broadcast");
+    LogUnverifiedRule("bitcast/transpose_of_broadcast", {r1, r1 + r2});
   } else if (is_transpose) {
     LogAppliedRule("transpose/rule06", {r1, r2});
   }
@@ -6981,7 +7024,9 @@ AlgebraicSimplifierVisitor::TryRemovingBitcastOrReshapeTransposeChain(
         IsIdentityPermutation(permutation)) {
       HloInstruction* new_operand = starting_instruction->mutable_operand(0);
       const HloOpcode op = instruction->opcode();
+      auto ranks = ChainRanks(instruction, new_operand);
       bool replace_success = false;
+      bool requires_bitcast = false;
       if (options_.is_layout_sensitive()) {
         if (ShapeUtil::Equal(instruction->shape(), new_operand->shape())) {
           RETURN_IF_ERROR(ReplaceInstruction(instruction, new_operand));
@@ -6997,6 +7042,7 @@ AlgebraicSimplifierVisitor::TryRemovingBitcastOrReshapeTransposeChain(
           RETURN_IF_ERROR(ReplaceWithNewInstruction(
               instruction, HloInstruction::CreateBitcast(instruction->shape(),
                                                          new_operand)));
+          requires_bitcast = true;
           replace_success = true;
         }
       } else {  // Non-layout sensitive.
@@ -7007,14 +7053,18 @@ AlgebraicSimplifierVisitor::TryRemovingBitcastOrReshapeTransposeChain(
         }
       }
       if (replace_success) {
+        // Direct replacement requires the final rank to match the input.
+        if (!requires_bitcast && ranks.size() > 1) {
+          ranks.pop_back();
+        }
         VLOG(2) << "Deleting bitcast-or-reshape-transpose chain: "
                 << instruction->ToString();
         if (op == HloOpcode::kBitcast) {
-          LogAppliedRule("bitcast/remove_chain");
+          LogUnverifiedRule("bitcast/remove_chain", ranks);
         } else if (op == HloOpcode::kReshape) {
-          LogAppliedRule("reshape/remove_chain");
+          LogUnverifiedRule("reshape/remove_chain", ranks);
         } else if (op == HloOpcode::kTranspose) {
-          LogAppliedRule("transpose/remove_chain");
+          LogUnverifiedRule("transpose/remove_chain", ranks);
         }
         return true;
       }
