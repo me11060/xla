@@ -5284,7 +5284,7 @@ absl::Status AlgebraicSimplifierVisitor::TryToReorderConvAddMultiply(
   std::unique_ptr<HloInstruction> new_add =
       add->CloneWithNewOperands(add->shape(), {new_conv, bias_multiply});
   RETURN_IF_ERROR(ReplaceWithNewInstruction(multiply, std::move(new_add)));
-  LogAppliedRule("multiply/reorder_conv_add_multiply");
+  LogUnverifiedRule("multiply/reorder_conv_add_multiply", {Rank(new_conv)});
   return absl::OkStatus();
 }
 
@@ -5494,7 +5494,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleMultiply(
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         multiply,
         HloInstruction::CreateUnary(multiply->shape(), HloOpcode::kExp, add)));
-    LogAppliedRule("multiply/exp_mul_exp");
+    LogUnverifiedRule("multiply/exp_mul_exp", {r});
     return absl::OkStatus();
   }
 
