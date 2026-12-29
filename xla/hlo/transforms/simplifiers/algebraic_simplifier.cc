@@ -9692,6 +9692,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
   const bool multi_output_reduce_window = reduce_window->shape().IsTuple();
   auto inputs = reduce_window->inputs();
   auto init_values = reduce_window->init_values();
+  const int64_t input_rank = Rank(inputs[0]);
   auto input_count = reduce_window->input_count();
   auto input_shapes = reduce_window->input_shapes();
   auto output_shapes = reduce_window->output_shapes();
@@ -9716,7 +9717,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
               *output_shapes[i], init_values[i], {})));
     }
     RETURN_IF_ERROR(replace_with_span(broadcast_inits));
-    LogAppliedRule("reduce_window/zero_size");
+    LogUnverifiedRule("reduce_window/zero_size", {input_rank});
     return absl::OkStatus();
   }
   if (ShapeUtil::IsScalar(*input_shapes[0]) &&
@@ -9741,7 +9742,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
       maps.push_back(inputs[i]);
     }
     RETURN_IF_ERROR(replace_with_span(maps));
-    LogAppliedRule("reduce_window/scalar");
+    LogUnverifiedRule("reduce_window/scalar", {});
     return absl::OkStatus();
   }
   // Turn trivial variadic reduce windows into normal reduce windows.
@@ -9765,7 +9766,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
             reduce_window->window(), new_function));
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         reduce_window, HloInstruction::CreateTuple({new_reduce_window})));
-    LogAppliedRule("reduce_window/unwrap_trivial_tuple");
+    LogUnverifiedRule("reduce_window/unwrap_trivial_tuple", {input_rank});
     return absl::OkStatus();
   }
   if (multi_output_reduce_window) {
@@ -9802,6 +9803,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
       return absl::OkStatus();
     }
 
+    // The broadcast source is always scalar. Earlier reshapes and bitcasts
+    // can have independently varying ranks.
+    auto ranks = ChainRanks(real_operand->operand(0), val_const);
+    ranks.pop_back();
     // In case the source operand is not a scalar, we reshape it to a scalar
     // before we attempt to broadcast it.
     if (!ShapeUtil::IsScalar(val_const->shape())) {
@@ -9882,6 +9887,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
             count));
       }
 
+      const auto broadcast_ranks = ChainRanks(operand, real_operand);
+      ranks.insert(ranks.end(), broadcast_ranks.begin(), broadcast_ranks.end());
+
       // Result = val_const * count
       HloInstruction* val_bcast =
           reduce_window->AddInstruction(HloInstruction::CreateBroadcast(
@@ -9891,7 +9899,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
           reduce_window,
           HloInstruction::CreateBinary(reduce_window->shape(),
                                        HloOpcode::kMultiply, val_bcast, count)));
-      LogAppliedRule("reduce_window/broadcast_const_sum_to_iota");
+      LogUnverifiedRule("reduce_window/broadcast_const_sum_to_iota", ranks);
       return absl::OkStatus();
     }
   }
@@ -9938,7 +9946,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
     }
 
     RETURN_IF_ERROR(ReplaceInstruction(reduce_window, new_op));
-    LogAppliedRule("reduce_window/unit_window");
+    LogUnverifiedRule("reduce_window/unit_window", {input_rank});
     return absl::OkStatus();
   }
 
@@ -9985,7 +9993,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
       RETURN_IF_ERROR(ReplaceWithNewInstruction(
           reduce_window,
           HloInstruction::CreateReshape(reduce_window->shape(), reduce)));
-      LogAppliedRule("reduce_window/to_reduce");
+      LogUnverifiedRule("reduce_window/to_reduce", {input_rank});
       return absl::OkStatus();
     }
   }
@@ -10153,7 +10161,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
         reduce_window, HloInstruction::CreateBroadcastSequence(
                            /*output_shape=*/reduce_window->shape(),
                            /*operand=*/new_reduce_window_operand, fadd)));
-    LogAppliedRule("reduce_window/pad_to_broadcast");
+    LogUnverifiedRule("reduce_window/pad_to_broadcast", {input_rank});
     return absl::OkStatus();
   }
 
@@ -10185,7 +10193,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduceWindow(
                          /*init_value=*/reduce_window->mutable_operand(1),
                          /*window=*/new_window,
                          /*reduce_computation=*/function)));
-  LogAppliedRule("reduce_window/fold_pad");
+  LogUnverifiedRule("reduce_window/fold_pad", {input_rank});
   return absl::OkStatus();
 }
 
