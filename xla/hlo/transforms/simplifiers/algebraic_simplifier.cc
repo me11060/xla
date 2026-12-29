@@ -10338,12 +10338,16 @@ absl::Status AlgebraicSimplifierVisitor::HandleSelect(HloInstruction* select) {
 absl::Status AlgebraicSimplifierVisitor::HandleScatter(HloInstruction* hlo) {
   auto* scatter = Cast<HloScatterInstruction>(hlo);
 
+  const int64_t operand_rank = Rank(scatter->scatter_operands()[0]);
+  const int64_t indices_rank = Rank(scatter->scatter_indices());
+  const int64_t update_rank = Rank(scatter->scatter_updates()[0]);
   if (absl::c_all_of(scatter->scatter_updates(),
                      [](const HloInstruction* updates) {
                        return ShapeUtil::IsZeroElementArray(updates->shape());
                      }) &&
       ReplaceInstructionIfCompatible(scatter, scatter->scatter_operands())) {
-    LogAppliedRule("scatter/zero_size_updates");
+    LogUnverifiedRule("scatter/zero_size_updates",
+                      {operand_rank, indices_rank, update_rank});
     return absl::OkStatus();
   }
   if (scatter->scatter_operand_count() == 1 &&
@@ -10355,7 +10359,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleScatter(HloInstruction* hlo) {
                                            {scatter->scatter_operands()[0],
                                             scatter->scatter_updates()[0]},
                                            scatter->to_apply())));
-    LogAppliedRule("scatter/to_map");
+    LogUnverifiedRule("scatter/to_map", {operand_rank, indices_rank});
     return absl::OkStatus();
   }
   return absl::OkStatus();
