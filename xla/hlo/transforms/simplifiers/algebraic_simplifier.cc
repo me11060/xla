@@ -4690,9 +4690,13 @@ GatherOfPadInfo CheckPaddedDimsForGatherOfPad(
 
 absl::Status AlgebraicSimplifierVisitor::HandleGather(HloInstruction* gather) {
   const Shape& operand_shape = gather->operand(0)->shape();
+  const int64_t operand_rank = Rank(gather->operand(0));
+  const int64_t indices_rank = Rank(gather->operand(1));
+  const int64_t result_rank = Rank(gather);
   if (ShapeUtil::IsZeroElementArray(operand_shape)) {
     RETURN_IF_ERROR(ReplaceInstruction(gather, MakeScalarLike(gather, 0)));
-    LogAppliedRule("gather/zero_size");
+    LogUnverifiedRule("gather/zero_size",
+                      {operand_rank, indices_rank, result_rank});
     return absl::OkStatus();
   }
 
@@ -4708,7 +4712,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleGather(HloInstruction* gather) {
     HloInstruction* new_gather =
         MakeBroadcastHlo(new_operand, {}, gather->shape());
     RETURN_IF_ERROR(ReplaceInstruction(gather, new_gather));
-    LogAppliedRule("gather/effective_scalar");
+    LogUnverifiedRule("gather/effective_scalar",
+                      {operand_rank, indices_rank, result_rank});
     return absl::OkStatus();
   }
   // If the operand of a gather is very small, it is easier to fuse a
@@ -4745,7 +4750,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleGather(HloInstruction* gather) {
                                         index_mask, get_value(i), result));
     }
     RETURN_IF_ERROR(ReplaceInstruction(gather, result));
-    LogAppliedRule("gather/small_gather_to_select");
+    LogUnverifiedRule("gather/small_gather_to_select", {indices_rank});
     return absl::OkStatus();
   }
 
@@ -4822,7 +4827,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleGather(HloInstruction* gather) {
       result = gather->AddInstruction(HloInstruction::CreatePad(
           gather->shape(), result, pad->mutable_operand(1), pad_config));
       RETURN_IF_ERROR(ReplaceInstruction(gather, result));
-      LogAppliedRule("gather/gather_of_pad");
+      LogUnverifiedRule("gather/gather_of_pad",
+                        {operand_rank, indices_rank, result_rank});
       return absl::OkStatus();
     }
   }
@@ -4915,8 +4921,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleGather(HloInstruction* gather) {
         }
         result = gather->AddInstruction(HloInstruction::CreatePad(
             gather->shape(), result, pad->mutable_operand(1), pad_config));
+        const int64_t pad_rank = Rank(pad);
         RETURN_IF_ERROR(ReplaceInstruction(gather, result));
-        LogAppliedRule("gather/gather_of_reshape_pad");
+        LogUnverifiedRule("gather/gather_of_reshape_pad",
+                          {pad_rank, indices_rank, operand_rank, result_rank});
         return absl::OkStatus();
       }
     }
