@@ -6369,16 +6369,17 @@ absl::Status AlgebraicSimplifierVisitor::HandleComplex(
 
 // Real(Complex(r, i)) -> r
 absl::Status AlgebraicSimplifierVisitor::HandleReal(HloInstruction* real) {
+  const int64_t r = Rank(real);
   HloInstruction* op;
   if (Match(real, m::Real(m::Complex(m::Op(&op), m::Op())))) {
     RETURN_IF_ERROR(ReplaceInstruction(real, op));
-    LogAppliedRule("real/real_of_complex");
+    LogUnverifiedRule("real/real_of_complex", {r});
     return absl::OkStatus();
   }
   // real(x) -> x if x is not complex.
   if (!ShapeUtil::ElementIsComplex(real->operand(0)->shape())) {
     RETURN_IF_ERROR(ReplaceInstruction(real, real->mutable_operand(0)));
-    LogAppliedRule("real/noop");
+    LogUnverifiedRule("real/noop", {r});
     return absl::OkStatus();
   }
   return absl::OkStatus();
