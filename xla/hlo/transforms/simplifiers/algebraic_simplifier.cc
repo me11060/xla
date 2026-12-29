@@ -6552,7 +6552,8 @@ absl::Status AlgebraicSimplifierVisitor::HandlePad(HloInstruction* pad) {
       auto broadcast2 = pad->AddInstruction(
           HloInstruction::CreateBroadcast(pad_shape, pad2, padding_dimensions));
       RETURN_IF_ERROR(ReplaceInstruction(pad, broadcast2));
-      LogAppliedRule("pad/pad_of_broadcast");
+      LogUnverifiedRule("pad/pad_of_broadcast",
+                        {Rank(broadcast->operand(0)), r});
       return absl::OkStatus();
     }
   }
@@ -6628,7 +6629,7 @@ absl::Status AlgebraicSimplifierVisitor::HandlePad(HloInstruction* pad) {
     TF_RET_CHECK(equal(slice->shape(), pad->shape()));
 
     RETURN_IF_ERROR(ReplaceInstruction(pad, slice));
-    LogAppliedRule("pad/negative_padding_to_slice");
+    LogUnverifiedRule("pad/negative_padding_to_slice", {r});
     return absl::OkStatus();
   }
 
