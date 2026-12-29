@@ -111,10 +111,6 @@ void LogAppliedRule(absl::string_view rule_id,
   LogRuleRanks("verify", rule_id, ranks);
 }
 
-void LogAppliedRule(absl::string_view rule_id) {
-  LOG(INFO) << "[ALGSIMP_RULE] rule=" << rule_id;
-}
-
 void LogUnverifiedRule(absl::string_view rule_id,
                        absl::Span<const int64_t> ranks) {
   LogRuleRanks("rule", rule_id, ranks);
@@ -11487,6 +11483,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleConditional(
   if (pred->opcode() == HloOpcode::kConvert &&
       pred->operand(0)->shape().element_type() == PRED &&
       conditional->branch_computations().size() == 2) {
+    std::vector<int64_t> ranks;
+    for (const HloInstruction* value :
+         {conditional->mutable_operand(1), conditional->mutable_operand(2),
+          conditional}) {
+      const auto leaves = ArrayRanks(value->shape());
+      ranks.insert(ranks.end(), leaves.begin(), leaves.end());
+    }
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         conditional,
         HloInstruction::CreateConditional(
@@ -11495,7 +11498,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleConditional(
             conditional->branch_computations()[1],    // True Comp (Branch 1)
             conditional->mutable_operand(1),          // False Op (Branch 0)
             conditional->branch_computations()[0])));  // False Comp (Branch 0)
-    LogAppliedRule("conditional/elide_pred_convert");
+    LogUnverifiedRule("conditional/elide_pred_convert", ranks);
     return absl::OkStatus();
   }
 
