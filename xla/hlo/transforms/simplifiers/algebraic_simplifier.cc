@@ -1341,10 +1341,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleAllGather(
   if (all_gather->shape().IsArray() &&
       Match(all_gather->mutable_operand(0),
             m::Broadcast(m::ConstantScalar()))) {
+    const int64_t r = Rank(all_gather);
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         all_gather, all_gather->mutable_operand(0)->CloneWithNewShape(
                         all_gather->shape())));
-    LogAppliedRule("all_gather/broadcast_constant");
+    LogUnverifiedRule("all_gather/broadcast_constant", {r});
     return absl::OkStatus();
   }
   return absl::OkStatus();
