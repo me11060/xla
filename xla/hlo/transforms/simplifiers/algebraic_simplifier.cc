@@ -5986,7 +5986,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleBroadcast(
             LogAppliedRule("broadcast/rule11", {bcast_rank});
             break;
           default:
-            LogAppliedRule("broadcast/scalar_broadcast_user");
+            LogUnverifiedRule("broadcast/scalar_broadcast_user", {bcast_rank});
             break;
         }
         return absl::OkStatus();
@@ -6789,7 +6789,7 @@ AlgebraicSimplifierVisitor::TryToSinkBroadcastAfterElementwiseOps(
     } else if (op_count == 3) {
       LogAppliedRule("broadcast/rule06", {r1, r2});
     } else {
-      LogAppliedRule("broadcast/sink_elementwise");
+      LogUnverifiedRule("broadcast/sink_elementwise", {r1, r1 + r2});
     }
     changed = true;
   }
