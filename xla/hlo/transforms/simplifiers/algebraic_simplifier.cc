@@ -8913,6 +8913,8 @@ static bool ShouldBroadcastReduce(const HloInstruction* arg,
 absl::Status AlgebraicSimplifierVisitor::BroadcastReduce(
     const Shape& reduce_result_shape, bool multi_output_reduce,
     HloReduceInstruction* reduce) {
+  const int64_t input_rank = Rank(reduce->inputs()[0]);
+  const int64_t output_rank = reduce_result_shape.dimensions().size();
   auto init_values = reduce->init_values();
   auto init_for_single_output = init_values[0];
   if (multi_output_reduce) {
@@ -8926,20 +8928,22 @@ absl::Status AlgebraicSimplifierVisitor::BroadcastReduce(
     }
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         reduce, HloInstruction::CreateTuple(broadcast_inits)));
-    LogAppliedRule("reduce/broadcast_zero_size");
+    LogUnverifiedRule("reduce/broadcast_zero_size", {input_rank, output_rank});
     return absl::OkStatus();
   }
 
   RETURN_IF_ERROR(ReplaceWithNewInstruction(
       reduce, HloInstruction::CreateBroadcast(reduce_result_shape,
                                               init_for_single_output, {})));
-  LogAppliedRule("reduce/broadcast_zero_size");
+  LogUnverifiedRule("reduce/broadcast_zero_size", {input_rank, output_rank});
   return absl::OkStatus();
 }
 
 absl::Status AlgebraicSimplifierVisitor::ReplaceReduceWithReshape(
     const Shape& reduce_result_shape, bool multi_output_reduce,
     HloReduceInstruction* reduce) {
+  const int64_t input_rank = Rank(reduce->inputs()[0]);
+  const int64_t output_rank = reduce_result_shape.dimensions().size();
   auto init_for_single_output = reduce->inputs()[0];
   if (multi_output_reduce) {
     std::vector<HloInstruction*> reshaped_args;
@@ -8953,14 +8957,14 @@ absl::Status AlgebraicSimplifierVisitor::ReplaceReduceWithReshape(
     }
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         reduce, HloInstruction::CreateTuple(reshaped_args)));
-    LogAppliedRule("reduce/to_reshape");
+    LogUnverifiedRule("reduce/to_reshape", {input_rank, output_rank});
     return absl::OkStatus();
   }
 
   RETURN_IF_ERROR(ReplaceWithNewInstruction(
       reduce, HloInstruction::CreateReshape(reduce_result_shape,
                                             init_for_single_output)));
-  LogAppliedRule("reduce/to_reshape");
+  LogUnverifiedRule("reduce/to_reshape", {input_rank, output_rank});
   return absl::OkStatus();
 }
 
@@ -9066,8 +9070,10 @@ AlgebraicSimplifierVisitor::ReorderReduceDotToDotReduce(
       if (old_flops / static_cast<double>(new_flops) >
           options_.raise_slice_and_reduce_through_dot_threshold()) {
         VLOG(10) << "Reordering reduce into dot operands";
+        const std::array<int64_t, 4> ranks = {Rank(a), Rank(b), Rank(arg),
+                                              Rank(reduce)};
         RETURN_IF_ERROR(ReplaceInstruction(reduce, new_dot));
-        LogAppliedRule("reduce/reorder_reduce_dot");
+        LogUnverifiedRule("reduce/reorder_reduce_dot", ranks);
         return absl::OkStatus();
       }
     }
@@ -9079,6 +9085,8 @@ absl::Status AlgebraicSimplifierVisitor::MergeReduces(
     const Shape& reduce_result_shape, HloInstruction* init_value,
     HloComputation* function, HloInstruction* arg,
     HloReduceInstruction* reduce) {
+  const std::array<int64_t, 3> ranks = {Rank(arg->operand(0)), Rank(arg),
+                                        Rank(reduce)};
   // Create a new reduce with the combined reduction dimensions of both
   // reduces.
   std::vector<int64_t> arg_dims = *arg->mutable_dimensions();
@@ -9103,7 +9111,7 @@ absl::Status AlgebraicSimplifierVisitor::MergeReduces(
       reduce,
       HloInstruction::CreateReduce(reduce_result_shape, arg->mutable_operand(0),
                                    init_value, new_dimensions, function)));
-  LogAppliedRule("reduce/merge_reduces");
+  LogUnverifiedRule("reduce/merge_reduces", ranks);
   return absl::OkStatus();
 }
 
@@ -9117,6 +9125,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
   auto init_value = reduce->init_values()[0];
   const Shape& reduce_result_shape =
       multi_output_reduce ? reduce->shape().tuple_shapes(0) : reduce->shape();
+  const int64_t input_rank = Rank(arg);
+  const int64_t output_rank = reduce_result_shape.dimensions().size();
 
   absl::Span<const int64_t> dimensions(reduce->dimensions());
   HloComputation* function = reduce->to_apply();
@@ -9142,7 +9152,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
                                      reduce->dimensions(), new_function));
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         reduce, HloInstruction::CreateTuple({new_reduce})));
-    LogAppliedRule("reduce/unwrap_trivial_tuple");
+    LogUnverifiedRule("reduce/unwrap_trivial_tuple", {input_rank, output_rank});
     return absl::OkStatus();
   }
 
@@ -9174,7 +9184,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
         reduce->shape(), HloOpcode::kNegate, reduce));
     MarkAsChanged();
     RETURN_IF_ERROR(reduce->ReplaceUsesWith(users, negated_reduce));
-    LogAppliedRule("reduce/hoist_negate");
+    LogUnverifiedRule("reduce/hoist_negate", {input_rank, output_rank});
     return absl::OkStatus();
   }
 
@@ -9203,7 +9213,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
 
       RETURN_IF_ERROR(ReplaceWithNewInstruction(
           reduce, HloInstruction::CreateTuple({val_bcast, idx_bcast})));
-      LogAppliedRule("reduce/arg_minmax_of_broadcast_iota");
+      LogUnverifiedRule("reduce/arg_minmax_of_broadcast_iota",
+                        {input_rank, output_rank});
       return absl::OkStatus();
     }
   }
@@ -9253,7 +9264,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
     // transpose reduce result.
     if (absl::c_is_sorted(new_transpose_dimensions)) {
       RETURN_IF_ERROR(ReplaceInstruction(reduce, new_reduce));
-      LogAppliedRule("reduce/reduce_of_transpose");
+      LogUnverifiedRule("reduce/reduce_of_transpose",
+                        {input_rank, output_rank});
       return absl::OkStatus();
     }
     for (auto& d : new_transpose_dimensions) {
@@ -9267,7 +9279,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
     ASSIGN_OR_RETURN(HloInstruction * new_transpose,
                      MakeTransposeHlo(new_reduce, new_transpose_dimensions));
     RETURN_IF_ERROR(ReplaceInstruction(reduce, new_transpose));
-    LogAppliedRule("reduce/reduce_of_transpose");
+    LogUnverifiedRule("reduce/reduce_of_transpose", {input_rank, output_rank});
     return absl::OkStatus();
   }
 
@@ -9288,6 +9300,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
   //    beneficial because the reduce will now operate on less data.
   if (options_.enable_reduce_of_reshape() &&
       arg->opcode() == HloOpcode::kReshape) {
+    const int64_t source_rank = Rank(arg->operand(0));
     std::vector<std::pair<int64_t, int64_t>> unmodified_dims =
         ShapeUtil::DimensionsUnmodifiedByReshape(arg->operand(0)->shape(),
                                                  arg->shape());
@@ -9336,7 +9349,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
           reduce, HloInstruction::CreateReduce(
                       reduce_result_shape, arg->mutable_operand(0), init_value,
                       new_reduce_dimensions, function)));
-      LogAppliedRule("reduce/reduce_of_reshape_direct");
+      LogUnverifiedRule("reduce/reduce_of_reshape_direct",
+                        {source_rank, input_rank, output_rank});
       return absl::OkStatus();
     }
 
@@ -9362,7 +9376,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
       ASSIGN_OR_RETURN(HloInstruction * new_reshape,
                        MakeReshapeHlo(reduce->shape(), new_reduce));
       RETURN_IF_ERROR(ReplaceInstruction(reduce, new_reshape));
-      LogAppliedRule("reduce/reduce_of_reshape_hoist");
+      LogUnverifiedRule("reduce/reduce_of_reshape_hoist",
+                        {source_rank, input_rank, output_rank});
       return absl::OkStatus();
     }
   }
@@ -9400,7 +9415,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
         old_reduce = new_reduce;
       }
       RETURN_IF_ERROR(ReplaceInstruction(reduce, old_reduce));
-      LogAppliedRule("reduce/reduce_of_concat");
+      LogUnverifiedRule("reduce/reduce_of_concat", {input_rank, output_rank});
       return absl::OkStatus();
     }
   }
@@ -9448,9 +9463,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
         MakeDotHlo(lhs, rhs, new_dnums, dot->precision_config(),
                    /*preferred_element_type=*/dot->shape().element_type()));
     dot->SetupDerivedInstruction(new_dot);
+    const std::array<int64_t, 4> ranks = {Rank(lhs), Rank(rhs), input_rank,
+                                          output_rank};
     if (reduce_dims.empty()) {
       RETURN_IF_ERROR(ReplaceInstruction(hlo, new_dot));
-      LogAppliedRule("reduce/reduce_of_dot");
+      LogUnverifiedRule("reduce/reduce_of_dot", ranks);
       return absl::OkStatus();
     }
     ASSIGN_OR_RETURN(
@@ -9458,7 +9475,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
         MakeReduceHlo(new_dot, init_value, reduce_dims, HloOpcode::kAdd));
     reduce->SetupDerivedInstruction(new_reduce);
     RETURN_IF_ERROR(ReplaceInstruction(hlo, new_reduce));
-    LogAppliedRule("reduce/reduce_of_dot");
+    LogUnverifiedRule("reduce/reduce_of_dot", ranks);
     return absl::OkStatus();
   }
 
@@ -9479,7 +9496,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
       RETURN_IF_ERROR(ReplaceWithNewInstruction(
           reduce, HloInstruction::CreateGetTupleElement(*arg_max_candidate,
                                                         /*index=*/0)));
-      LogAppliedRule("reduce/reuse_argmax");
+      LogUnverifiedRule("reduce/reuse_argmax", {input_rank, output_rank});
       return absl::OkStatus();
     }
   }
@@ -9501,7 +9518,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
       RETURN_IF_ERROR(ReplaceWithNewInstruction(
           reduce, HloInstruction::CreateGetTupleElement(*arg_min_candidate,
                                                         /*index=*/0)));
-      LogAppliedRule("reduce/reuse_argmin");
+      LogUnverifiedRule("reduce/reuse_argmin", {input_rank, output_rank});
       return absl::OkStatus();
     }
   }
@@ -9526,7 +9543,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
           HloInstruction::CreateBinary(
               reduce_result_shape, function->root_instruction()->opcode(),
               broadcast_arg, reduce->mutable_operand(1))));
-      LogAppliedRule("reduce/reduce_of_scalar_broadcast");
+      LogUnverifiedRule("reduce/reduce_of_scalar_broadcast", {input_rank});
       return absl::OkStatus();
     }
   }
@@ -9536,6 +9553,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
   // over the replicated elements produced by the broadcast.
   if (arg->opcode() == HloOpcode::kBroadcast &&
       !options_.is_layout_sensitive()) {
+    const int64_t source_rank = Rank(arg->operand(0));
     std::vector<int64_t> new_reduce_dims;
     bool all_reduce_dims_from_original_tensor = true;
     auto bcast_dims = arg->dimensions();
@@ -9581,7 +9599,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
       RETURN_IF_ERROR(ReplaceWithNewInstruction(
           reduce, HloInstruction::CreateBroadcast(
                       reduce_result_shape, new_reduce, new_broadcast_dims)));
-      LogAppliedRule("reduce/reduce_of_broadcast");
+      LogUnverifiedRule("reduce/reduce_of_broadcast",
+                        {source_rank, input_rank, output_rank});
       return absl::OkStatus();
     }
   }
@@ -9591,6 +9610,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
   if (arg->opcode() == HloOpcode::kBroadcast &&
       Match(reduce->to_apply()->root_instruction(),
             m::AddAnyOrder(m::Parameter(0), m::Parameter(1)))) {
+    const int64_t source_rank = Rank(arg->operand(0));
     TF_RET_CHECK(
         std::is_sorted(arg->dimensions().begin(), arg->dimensions().end()))
         << "Broadcasts need to be canonicalized before algebraic "
@@ -9636,7 +9656,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleReduce(HloInstruction* hlo) {
       RETURN_IF_ERROR(ReplaceWithNewInstruction(
           reduce, HloInstruction::CreateBroadcast(new_broadcast_shape, add,
                                                   new_broadcast_dims)));
-      LogAppliedRule("reduce/sum_of_broadcast");
+      LogUnverifiedRule("reduce/sum_of_broadcast",
+                        {source_rank, input_rank, output_rank});
       return absl::OkStatus();
     }
   }
