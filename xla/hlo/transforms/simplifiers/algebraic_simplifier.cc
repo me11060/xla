@@ -5601,12 +5601,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleOr(HloInstruction* logical_or) {
 }
 
 absl::Status AlgebraicSimplifierVisitor::HandleLog(HloInstruction* log) {
+  const int64_t r = Rank(log);
   // ln(exp(A)) => A
   VLOG(10) << "trying transform [ln(exp(A)) => A]: " << log->ToString();
   HloInstruction *a, *b;
   if (Match(log, m::Log(m::Exp(m::Op(&a)))) &&
       ReplaceInstructionIfCompatible(log, a)) {
-    LogAppliedRule("log/log_of_exp");
+    LogUnverifiedRule("log/log_of_exp", {r});
     return absl::OkStatus();
   }
 
@@ -5629,7 +5630,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleLog(HloInstruction* log) {
         log, HloInstruction::CreateTernary(log->shape(), HloOpcode::kSelect,
                                            b_is_zero, MakeScalarLike(log, 0.0),
                                            non_zero_b)));
-    LogAppliedRule("log/log_of_power");
+    LogUnverifiedRule("log/log_of_power", {r});
     return absl::OkStatus();
   }
 
@@ -5639,7 +5640,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleLog(HloInstruction* log) {
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         log, HloInstruction::CreateBinary(log->shape(), HloOpcode::kMultiply,
                                           new_log, MakeScalarLike(log, 0.5))));
-    LogAppliedRule("log/log_of_sqrt");
+    LogUnverifiedRule("log/log_of_sqrt", {r});
     return absl::OkStatus();
   }
 
@@ -5649,7 +5650,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleLog(HloInstruction* log) {
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         log, HloInstruction::CreateBinary(log->shape(), HloOpcode::kMultiply,
                                           new_log, MakeScalarLike(log, -0.5))));
-    LogAppliedRule("log/log_of_rsqrt");
+    LogUnverifiedRule("log/log_of_rsqrt", {r});
     return absl::OkStatus();
   }
 
