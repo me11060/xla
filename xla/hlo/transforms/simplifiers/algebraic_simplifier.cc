@@ -5736,13 +5736,14 @@ absl::Status AlgebraicSimplifierVisitor::HandleOptimizationBarrier(
 
   HloInstruction* new_operand =
       operand->AddInstruction(HloInstruction::CreateTuple(operands));
+  const auto ranks = ArrayRanks(barrier->shape());
   RETURN_IF_ERROR(barrier->ReplaceOperandWithDifferentShape(0, new_operand));
   *barrier->mutable_shape() = new_operand->shape();
   for (auto use : barrier->users()) {
     CHECK_EQ(use->opcode(), HloOpcode::kGetTupleElement);
     use->set_tuple_index(index_map[use->tuple_index()]);
   }
-  LogAppliedRule("optimization_barrier/prune_unused_tuple_elements");
+  LogUnverifiedRule("optimization_barrier/prune_unused_tuple_elements", ranks);
   return absl::OkStatus();
 }
 
