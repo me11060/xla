@@ -10370,15 +10370,16 @@ absl::Status AlgebraicSimplifierVisitor::HandleSort(HloInstruction* sort) {
   int64_t dimension_to_sort = sort->dimensions(0);
   if (ShapeUtil::IsZeroElementArray(operand->shape()) ||
       operand->shape().dimensions(dimension_to_sort) <= 1) {
+    const int64_t r = Rank(operand);
     if (sort->operand_count() == 1) {
       RETURN_IF_ERROR(ReplaceInstruction(sort, operand));
-      LogAppliedRule("sort/trivial_unary");
+      LogUnverifiedRule("sort/trivial_unary", {r});
       return absl::OkStatus();
     }
     // If it is key/value sort, the output of sort is a tuple.
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         sort, HloInstruction::CreateTuple(sort->operands())));
-    LogAppliedRule("sort/trivial_tuple");
+    LogUnverifiedRule("sort/trivial_tuple", {r});
     return absl::OkStatus();
   }
   return absl::OkStatus();
