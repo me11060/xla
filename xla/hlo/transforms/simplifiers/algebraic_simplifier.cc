@@ -7500,7 +7500,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleReshape(
       if (only_inserts) {
         LogAppliedRule("reshape/rule10", {dus_rank, inserted});
       } else {
-        LogAppliedRule("reshape/reshape_dus_delete_dims");
+        LogUnverifiedRule("reshape/reshape_dus_delete_dims",
+                          {dus_rank, res_rank});
       }
       return absl::OkStatus();
     }
@@ -7509,8 +7510,9 @@ absl::Status AlgebraicSimplifierVisitor::HandleReshape(
   // Make this a bitcast if possible.
   if (HloInstruction* bitcast_operand =
           BitcastingOperandOfReshapeOrCopyChain(reshape, options_)) {
+    const auto ranks = ChainRanks(reshape, bitcast_operand);
     ReplaceWithBitcast(reshape, bitcast_operand);
-    LogAppliedRule("reshape/to_bitcast");
+    LogUnverifiedRule("reshape/to_bitcast", ranks);
   }
   return absl::OkStatus();
 }
