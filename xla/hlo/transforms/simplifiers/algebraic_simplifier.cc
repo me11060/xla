@@ -1864,19 +1864,24 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcastConvert(
     HloInstruction* bitcast) {
   auto operand = bitcast->mutable_operand(0);
 
+  const int64_t input_rank = Rank(operand);
+  const int64_t output_rank = Rank(bitcast);
   // In a chain of BitcastConverts, only keep the last one.
   if (HloOpcode::kBitcastConvert == operand->opcode()) {
+    const int64_t source_rank = Rank(operand->operand(0));
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         bitcast, HloInstruction::CreateBitcastConvert(
                      bitcast->shape(), operand->mutable_operand(0))));
-    LogAppliedRule("bitcast_convert/nested");
+    LogUnverifiedRule("bitcast_convert/nested",
+                      {source_rank, input_rank, output_rank});
     return absl::OkStatus();
   }
 
   ASSIGN_OR_RETURN(bool replaced,
                    TrySimplifyTautologicalBitcastConvert(bitcast));
   if (replaced) {
-    LogAppliedRule("bitcast_convert/tautological_concat");
+    LogUnverifiedRule("bitcast_convert/tautological_concat",
+                      {output_rank, input_rank});
     return absl::OkStatus();
   }
   if (options_.is_layout_sensitive() &&
@@ -1888,7 +1893,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcastConvert(
     if (ShapeUtil::EqualIgnoringElementType(bitcast->shape(),
                                             operand->shape())) {
       ReplaceWithBitcast(bitcast);
-      LogAppliedRule("bitcast_convert/to_bitcast");
+      LogUnverifiedRule("bitcast_convert/to_bitcast", {input_rank});
       return absl::OkStatus();
     }
 
@@ -1912,14 +1917,15 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcastConvert(
 
     if (last_dim_is_contiguous(shape_with_extra_dimension)) {
       ReplaceWithBitcast(bitcast);
-      LogAppliedRule("bitcast_convert/to_bitcast");
+      LogUnverifiedRule("bitcast_convert/to_bitcast",
+                        {input_rank, output_rank});
       return absl::OkStatus();
     }
   }
 
   // Eliminate bitcast converts between same shape.
   if (ReplaceInstructionIfCompatible(bitcast, bitcast->mutable_operand(0))) {
-    LogAppliedRule("bitcast_convert/noop");
+    LogUnverifiedRule("bitcast_convert/noop", {input_rank});
   }
   return absl::OkStatus();
 }
