@@ -741,6 +741,7 @@ absl::Status AlgebraicSimplifierVisitor::ScalarMultiplyReduction(
   }
 
   std::vector<float> values;
+  absl::InlinedVector<int64_t, 4> ranks;
 
   // DFS to find scalar multiply ops from the operands.
   while (!operands.empty()) {
@@ -771,12 +772,21 @@ absl::Status AlgebraicSimplifierVisitor::ScalarMultiplyReduction(
       inst = operand;
     }
 
+    if (inst->opcode() == HloOpcode::kReshape) {
+      ranks.push_back(Rank(inst->operand(0)));
+    }
+
     // Push the operands of inst.
     int64_t i = 0;
     for (auto* operand : inst->operands()) {
       operands.emplace_back(operand, inst, i++);
     }
   }
+
+  // Walk from the inputs through the convolution to its users. Only
+  // reshapes can change rank along these paths.
+  std::reverse(ranks.begin(), ranks.end());
+  ranks.push_back(Rank(dot));
 
   // DFS to find scalar multiply ops from the users.
   while (!users.empty()) {
@@ -796,6 +806,8 @@ absl::Status AlgebraicSimplifierVisitor::ScalarMultiplyReduction(
 
       RETURN_IF_ERROR(inst->ReplaceAllUsesWith(operand));
       inst = operand;
+    } else if (inst->opcode() == HloOpcode::kReshape) {
+      ranks.push_back(Rank(inst));
     }
 
     // Process the instructions with only one user.
@@ -835,17 +847,17 @@ absl::Status AlgebraicSimplifierVisitor::ScalarMultiplyReduction(
   // Update the dependency with the rest of the instructions.
   if (target == lhs) {
     RETURN_IF_ERROR(dot->ReplaceOperandWith(0, new_multiply));
-    LogAppliedRule("convolution/scalar_multiply_reduction");
+    LogUnverifiedRule("convolution/scalar_multiply_reduction", ranks);
     return absl::OkStatus();
   }
   if (target == rhs) {
     RETURN_IF_ERROR(dot->ReplaceOperandWith(1, new_multiply));
-    LogAppliedRule("convolution/scalar_multiply_reduction");
+    LogUnverifiedRule("convolution/scalar_multiply_reduction", ranks);
     return absl::OkStatus();
   }
   CHECK_EQ(target, dot);
   RETURN_IF_ERROR(dot->ReplaceAllUsesWith(new_multiply));
-  LogAppliedRule("convolution/scalar_multiply_reduction");
+  LogUnverifiedRule("convolution/scalar_multiply_reduction", ranks);
   return absl::OkStatus();
 }
 
@@ -11087,7 +11099,7 @@ AlgebraicSimplifierVisitor::PromoteConvolutionToF32IfNotOnednnCompatible(
           ShapeUtil::ChangeElementType(to_conv->shape(), from_dtype), to_conv));
 
   RETURN_IF_ERROR(ReplaceInstruction(*convolution, from_conv));
-  LogAppliedRule("convolution/promote_to_f32");
+  LogUnverifiedRule("convolution/promote_to_f32", {Rank(to_conv)});
   *convolution = to_conv;
   return false;
 }
@@ -11326,6 +11338,7 @@ absl::StatusOr<bool> AlgebraicSimplifierVisitor::SimplifyConvToMultiply(
 
 absl::Status AlgebraicSimplifierVisitor::HandleConvolution(
     HloInstruction* convolution) {
+  const int64_t r = Rank(convolution);
   if (options_.enable_scalar_multiply_reduction()) {
     RETURN_IF_ERROR(ScalarMultiplyReduction(convolution));
   }
@@ -11335,28 +11348,28 @@ absl::Status AlgebraicSimplifierVisitor::HandleConvolution(
       ShapeUtil::IsZeroElementArray(convolution->operand(1)->shape())) {
     RETURN_IF_ERROR(
         ReplaceInstruction(convolution, MakeScalarLike(convolution, 0)));
-    LogAppliedRule("convolution/zero_size");
+    LogUnverifiedRule("convolution/zero_size", {r});
     return absl::OkStatus();
   }
 
   // Try to merge padding/dilation of the input with the convolution's window.
   ASSIGN_OR_RETURN(bool folded_input_pad, FoldConvInputPad(convolution));
   if (folded_input_pad) {
-    LogAppliedRule("convolution/fold_input_pad");
+    LogUnverifiedRule("convolution/fold_input_pad", {r});
     return absl::OkStatus();
   }
 
   // Try to merge dilation of the filter with the convolution's window.
   ASSIGN_OR_RETURN(bool folded_filter_pad, FoldConvFilterPad(convolution));
   if (folded_filter_pad) {
-    LogAppliedRule("convolution/fold_filter_pad");
+    LogUnverifiedRule("convolution/fold_filter_pad", {r});
     return absl::OkStatus();
   }
 
   // Try to swap convolution operands.
   ASSIGN_OR_RETURN(bool swapped, SwapConvOperands(convolution));
   if (swapped) {
-    LogAppliedRule("convolution/swap_operands");
+    LogUnverifiedRule("convolution/swap_operands", {r});
     return absl::OkStatus();
   }
 
@@ -11374,13 +11387,13 @@ absl::Status AlgebraicSimplifierVisitor::HandleConvolution(
   // Try to replace the convolution with a kDot or a kMultiply instruction.
   ASSIGN_OR_RETURN(bool replaced_with_dot, SimplifyConvToDot(convolution));
   if (replaced_with_dot) {
-    LogAppliedRule("convolution/simplify_to_dot");
+    LogUnverifiedRule("convolution/simplify_to_dot", {r});
     return absl::OkStatus();
   }
   ASSIGN_OR_RETURN(bool replaced_with_multiply,
                    SimplifyConvToMultiply(convolution));
   if (replaced_with_multiply) {
-    LogAppliedRule("convolution/simplify_to_multiply");
+    LogUnverifiedRule("convolution/simplify_to_multiply", {r});
     return absl::OkStatus();
   }
 
