@@ -1539,9 +1539,11 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcast(
     auto new_unary = unary_op->parent()->AddInstruction(
         unary_op->CloneWithNewOperands(inner_bitcast->operand(0)->shape(),
                                        {inner_bitcast->mutable_operand(0)}));
+    const std::array<int64_t, 3> ranks = {Rank(inner_bitcast->operand(0)),
+                                          Rank(inner_bitcast), Rank(bitcast)};
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         bitcast, HloInstruction::CreateBitcast(bitcast->shape(), new_unary)));
-    LogAppliedRule("bitcast/unary_of_bitcast");
+    LogUnverifiedRule("bitcast/unary_of_bitcast", ranks);
     return absl::OkStatus();
   }
 
@@ -1554,8 +1556,10 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcast(
   if (Match(bitcast, m::Bitcast(m::Bitcast(m::Op(&op))))) {
     auto new_bitcast = HloInstruction::CreateBitcast(bitcast->shape(), op);
     HloInstruction* new_bitcast_ptr = new_bitcast.get();
+    const std::array<int64_t, 3> ranks = {Rank(op), Rank(bitcast->operand(0)),
+                                          Rank(bitcast)};
     RETURN_IF_ERROR(ReplaceWithNewInstruction(bitcast, std::move(new_bitcast)));
-    LogAppliedRule("bitcast/bitcast_of_bitcast");
+    LogUnverifiedRule("bitcast/bitcast_of_bitcast", ranks);
     bitcast = new_bitcast_ptr;
   }
 
@@ -1567,7 +1571,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleBitcast(
 
   // All bitcasts can be eliminated (assuming layout constraints are satisfied).
   if (ReplaceInstructionIfCompatible(bitcast, new_bitcast)) {
-    LogAppliedRule("bitcast/noop");
+    LogUnverifiedRule("bitcast/noop", {Rank(new_bitcast)});
     bitcast = new_bitcast;
   }
 
