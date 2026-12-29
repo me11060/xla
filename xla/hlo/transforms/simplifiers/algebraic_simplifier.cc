@@ -5111,7 +5111,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleMaximum(
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         maximum, HloInstruction::CreateUnary(maximum->shape(), lhs->opcode(),
                                              new_maximum)));
-    LogAppliedRule("maximum/sink_nondecreasing_sublinear");
+    LogUnverifiedRule("maximum/sink_nondecreasing_sublinear", {r});
     return absl::OkStatus();
   }
 
