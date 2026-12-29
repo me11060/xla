@@ -10516,7 +10516,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleTranspose(
   const int64_t r = Rank(transpose);
   ASSIGN_OR_RETURN(bool folded, TryFoldTransposeIntoScatter(transpose));
   if (folded) {
-    LogAppliedRule("transpose/fold_into_scatter");
+    LogUnverifiedRule("transpose/fold_into_scatter", {r});
     return absl::OkStatus();
   }
 
@@ -10601,16 +10601,17 @@ absl::Status AlgebraicSimplifierVisitor::HandleTranspose(
     DotDimensionNumbers new_dnums = dnums;
     std::swap(*new_dnums.mutable_lhs_contracting_dimensions(),
               *new_dnums.mutable_rhs_contracting_dimensions());
+    const int64_t operand_rank = Rank(lhs);
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         transpose,
         HloInstruction::CreateDot(
             transpose->shape(), /*lhs=*/rhs, /*rhs=*/lhs, new_dnums,
             SwapOperandsInDotPrecisionConfig(dot->precision_config()))));
+    LogUnverifiedRule("transpose/transpose_of_dot", {operand_rank, r});
     return true;
   };
   ASSIGN_OR_RETURN(bool did_transpose_of_dot, do_transpose_of_dot());
   if (did_transpose_of_dot) {
-    LogAppliedRule("transpose/transpose_of_dot");
     return absl::OkStatus();
   }
 
@@ -10675,7 +10676,8 @@ absl::Status AlgebraicSimplifierVisitor::HandleTranspose(
       return true;
     }());
     if (did_transform) {
-      LogAppliedRule("transpose/transpose_of_dot");
+      LogUnverifiedRule("transpose/transpose_of_dot",
+                        {Rank(lhs), Rank(rhs), r});
       return absl::OkStatus();
     }
   }
@@ -10699,7 +10701,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleTranspose(
 
   if (options_.is_layout_sensitive() && TransposeIsBitcast(transpose)) {
     ReplaceWithBitcast(transpose);
-    LogAppliedRule("transpose/to_bitcast");
+    LogUnverifiedRule("transpose/to_bitcast", {r});
     return absl::OkStatus();
   }
 
@@ -10853,7 +10855,7 @@ absl::Status AlgebraicSimplifierVisitor::HandleTranspose(
         }()));
     if (did_transform) {
       MarkAsChanged();
-      LogAppliedRule("transpose/depth_to_space");
+      LogUnverifiedRule("transpose/depth_to_space", {r - 1});
       return absl::OkStatus();
     }
   }
