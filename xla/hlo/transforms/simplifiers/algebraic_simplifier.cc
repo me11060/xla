@@ -6661,7 +6661,7 @@ absl::Status AlgebraicSimplifierVisitor::HandlePower(HloInstruction* power) {
     RETURN_IF_ERROR(ReplaceWithNewInstruction(
         power, HloInstruction::CreateUnary(power->shape(), HloOpcode::kExp,
                                            a_times_b)));
-    LogAppliedRule("power/pow_of_exp");
+    LogUnverifiedRule("power/pow_of_exp", {r});
     return absl::OkStatus();
   }
 
